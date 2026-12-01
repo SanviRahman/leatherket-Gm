@@ -20,6 +20,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Carbon\Carbon;
 use App\Setting;
+use App\Support\OptionStockQuantity;
 
 class CartController extends Controller
 {
@@ -55,11 +56,8 @@ class CartController extends Controller
 
     public function store(Request $request)
     {
-        // Validate the incoming request with custom messages for product ID
         try {
-            $request->validate([
-                'id' => 'required|exists:products,id',
-            ], [
+            $request->validate(['id' => 'required|exists:products,id'], [
                 'id.required' => 'Product ID is required.',
                 'id.exists' => 'The selected product does not exist.',
             ]);
@@ -67,84 +65,92 @@ class CartController extends Controller
             return response()->json([
                 'status' => 'error',
                 'message' => 'Validation failed',
-                'errors' => $e->validator->errors()
-            ]);
+                'errors' => $e->validator->errors(),
+            ], 422);
         }
-        $product = Product::visible()->with('stockRecord')->findOrFail($request->id);
+
+        $product = Product::visible()->with(['stockRecord', 'sizes', 'colors', 'options'])->findOrFail($request->id);
         $qty = filter_var($request->input('quantity', 1), FILTER_VALIDATE_INT);
         if ($qty === false || $qty < 1) {
             return response()->json(['status' => 'error', 'message' => 'Please select a valid quantity.'], 422);
         }
-        if ($product->isSoldOut()) {
-            return response()->json(['status' => 'error', 'message' => 'This product is sold out.'], 422);
+
+        $hasSizes = $product->sizes->isNotEmpty();
+        $activeSizes = $product->sizes->where('status', 'Active');
+        if ($hasSizes && $activeSizes->isEmpty()) {
+            return response()->json(['status' => 'error', 'message' => 'No active sizes are available for this product.'], 422);
         }
-        // Stock may be shared across variants. Count all existing cart lines for the product.
-        $alreadyInCart = Cart::content()->filter(function ($item) use ($product) {
-            return (int) $item->id === (int) $product->id;
-        })->sum('qty');
-        if ($qty + $alreadyInCart > $product->availableStock()) {
-            return response()->json(['status' => 'error', 'message' => 'Only ' . $product->availableStock() . ' item(s) are in stock.'], 422);
-        }
-    
-        // Prepare conditional validation rules and messages for color and size
+
         $rules = [];
         $messages = [];
-    
         if ($product->colors->isNotEmpty()) {
             $rules['color_id'] = 'required|exists:colors,id';
             $messages['color_id.required'] = 'Please select a color.';
             $messages['color_id.exists'] = 'The selected color is invalid.';
         }
-    
-        if ($product->sizes->isNotEmpty()) {
+        if ($hasSizes) {
             $rules['size_id'] = 'required|exists:sizes,id';
             $messages['size_id.required'] = 'Please select a size.';
             $messages['size_id.exists'] = 'The selected size is invalid.';
         }
         if ($product->options->isNotEmpty()) {
             $rules['option_id'] = 'required|exists:options,id';
-            $messages['option_id.required'] = 'Please select a option.';
+            $messages['option_id.required'] = 'Please select an option.';
             $messages['option_id.exists'] = 'The selected option is invalid.';
         }
-    
-        // Perform the additional validation for color and size
-        if (!empty($rules)) {
+        if ($rules) {
             try {
                 $request->validate($rules, $messages);
             } catch (\Illuminate\Validation\ValidationException $e) {
                 return response()->json([
                     'status' => 'error',
                     'message' => $e->validator->errors()->first(),
-                    'errors' => $e->validator->errors()
-                ]);
+                    'errors' => $e->validator->errors(),
+                ], 422);
             }
         }
-         // Retrieve selected color and size names if applicable
+
+        $color = null;
+        $size = null;
+        $option = null;
         if ($request->color_id) {
             $color = $product->colors->firstWhere('id', (int) $request->color_id);
             if (!$color) {
                 return response()->json(['status' => 'error', 'message' => 'The selected color is unavailable for this product.'], 422);
             }
         }
-        $price = $product->price();
         if ($request->size_id) {
-            $size = $product->sizes->firstWhere('id', (int) $request->size_id);
+            $size = $activeSizes->firstWhere('id', (int) $request->size_id);
             if (!$size) {
-                return response()->json(['status' => 'error', 'message' => 'The selected size is unavailable for this product.'], 422);
+                return response()->json(['status' => 'error', 'message' => 'The selected size is inactive or unavailable for this product.'], 422);
             }
         }
+        $price = (float) $product->price();
         if ($request->option_id) {
             $option = $product->options->firstWhere('id', (int) $request->option_id);
             if (!$option) {
                 return response()->json(['status' => 'error', 'message' => 'The selected option is unavailable for this product.'], 422);
             }
-            $optionPrice = $option->pivot->price;
-            if ($optionPrice !== null && is_numeric($optionPrice)) {
-                $price = (float) $optionPrice;
+            if ($option->pivot->price !== null && is_numeric($option->pivot->price)) {
+                $price = (float) $option->pivot->price;
             }
         }
-    
-        // Add product to the cart with color and size if applicable
+
+        if ((int) $product->isStockOut === 1) {
+            return response()->json(['status' => 'error', 'message' => 'This product is sold out.'], 422);
+        }
+        $stockUnits = OptionStockQuantity::fromName($option->optionName ?? null);
+        $inventory = $this->cartInventory($product, $size ? $size->id : null);
+        if ($inventory['stock'] <= 0) {
+            return response()->json(['status' => 'error', 'message' => 'This size is sold out.'], 422);
+        }
+        if (($qty * $stockUnits) + $inventory['in_cart'] > $inventory['stock']) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Only ' . $inventory['stock'] . ' item(s) are in stock for the selected size.',
+            ], 422);
+        }
+
         Cart::add([
             'id' => $product->id,
             'name' => $product->productName,
@@ -153,23 +159,26 @@ class CartController extends Controller
             'price' => $price,
             'options' => [
                 'colorName' => $color->colorName ?? null,
+                'colorId' => $color->id ?? null,
                 'sizeName' => $size->sizeName ?? null,
+                'sizeId' => $size->id ?? null,
                 'optionName' => $option->optionName ?? null,
-            ]
+                'optionId' => $option->id ?? null,
+                'stockUnits' => $stockUnits,
+            ],
         ])->associate(Product::class);
-    
-        // Return success response with cart content
+
+        $updatedInventory = $this->cartInventory($product, $size ? $size->id : null);
         return response()->json([
             'status' => 'success',
             'message' => 'Product added to cart successfully.',
             'cart' => Cart::content(),
-            'available_stock' => $product->availableStock(),
-            'in_cart' => (int) Cart::content()->filter(function ($item) use ($product) {
-                return (int) $item->id === (int) $product->id;
-            })->sum('qty')
+            'available_stock' => $updatedInventory['stock'],
+            'in_cart' => $updatedInventory['in_cart'],
+            'remaining_stock' => $updatedInventory['remaining_stock'],
+            'size_id' => $size->id ?? null,
         ]);
     }
-
 
 
     /**
@@ -254,16 +263,21 @@ class CartController extends Controller
         if (!$item) {
             return response()->json(['message' => 'Cart item not found.'], 404);
         }
-        $product = Product::visible()->with('stockRecord')->find($item->id);
-        if (!$product || $product->isSoldOut()) {
+        $product = Product::visible()->with(['stockRecord', 'sizes'])->find($item->id);
+        if (!$product || (int) $product->isStockOut === 1) {
             return response()->json(['message' => 'This product is no longer available.'], 422);
         }
-        $otherQuantity = Cart::content()->filter(function ($line) use ($item) {
-            return (int) $line->id === (int) $item->id && $line->rowId !== $item->rowId;
-        })->sum('qty');
-        if ((int) $validated['quantity'] + (int) $otherQuantity > $product->availableStock()) {
+        $sizeId = $this->resolveCartSizeId($product, $item);
+        if ($product->sizes->isNotEmpty()) {
+            $size = $sizeId ? $product->sizes->firstWhere('id', $sizeId) : null;
+            if (!$size || $size->status !== 'Active') {
+                return response()->json(['message' => 'The selected size is no longer available.'], 422);
+            }
+        }
+        $inventory = $this->cartInventory($product, $sizeId, $item->rowId);
+        if (((int) $validated['quantity'] * $this->stockUnitsForCartItem($item)) + $inventory['in_cart'] > $inventory['stock']) {
             return response()->json([
-                'message' => 'Only ' . $product->availableStock() . ' item(s) are in stock for this product.'
+                'message' => 'Only ' . $inventory['stock'] . ' item(s) are in stock for the selected size.'
             ], 422);
         }
         Cart::update($item->rowId, (int) $validated['quantity']);
@@ -310,7 +324,7 @@ class CartController extends Controller
 
                                     <td class="product-name">
                                         <span class="d-block"><?php echo e($item->model->productName) ?></span>
-                                        <small class="lk-cart-stock">Stock: <?php echo $item->model->isSoldOut() ? 0 : $item->model->availableStock(); ?> pcs</small>
+                                        <small class="lk-cart-stock">Stock: <?php echo $item->model->isSoldOutForSize($this->resolveCartSizeId($item->model, $item)) ? 0 : $item->model->availableStockForSize($this->resolveCartSizeId($item->model, $item)); ?> pcs</small>
                                            
                                         <?php if($item->options->colorName){ ?>
                                             <small class="text-muted">Color: <?php echo $item->options->colorName; ?></small>
@@ -332,7 +346,7 @@ class CartController extends Controller
                                             <div class="input-group-prepend">
                                                 <button class="btn btn-light btn-number" type="button" data-type="plus" data-field="quantity[<?php echo $item->id ?>]"> + </button>
                                             </div>
-                                            <input type="text" name="quantity[<?php echo $item->id ?>]" class="form-control input-number" placeholder="1" value="<?php echo $item->qty ?>" min="1" max="<?php echo max(1, min(10, $item->model->availableStock())); ?>" onchange="updateQuantity('<?php echo $item->rowId ?>', this)">
+                                            <input type="text" name="quantity[<?php echo $item->id ?>]" class="form-control input-number" placeholder="1" value="<?php echo $item->qty ?>" min="1" max="<?php echo $this->maxCartQuantity($item); ?>" onchange="updateQuantity('<?php echo $item->rowId ?>', this)">
                                             <div class="input-group-append">
                                                 <button class="btn btn-light btn-number" type="button" data-type="minus"  data-field="quantity[<?php echo $item->id ?>]"> − </button>
                                             </div>
@@ -418,28 +432,46 @@ class CartController extends Controller
             $orderId = DB::transaction(function () use ($request, $sessionId, $ipAddress, $user) {
                 $cartItems = Cart::content();
                 $freeDelivery = false;
-                $requestedQuantities = [];
+                $requestedBuckets = [];
+                $cartSizeIds = [];
+                $cartSizeStockModes = [];
+                $cartStockUnits = [];
                 foreach ($cartItems as $item) {
-                    // Resolve the live product for the final inventory decision.
-                    $product = Product::find($item->id);
-                    if (!$product || $product->status !== 'Active' || (int) $product->isStockOut === 1) {
+                    $product = Product::visible()->with(['stockRecord', 'sizes'])->find($item->id);
+                    if (!$product || (int) $product->isStockOut === 1) {
                         throw new \RuntimeException('A product in your cart is no longer available.');
                     }
                     if ((int) $item->qty < 1) {
                         throw new \RuntimeException('Invalid cart quantity.');
                     }
-                    $requestedQuantities[$product->id] = ($requestedQuantities[$product->id] ?? 0) + (int) $item->qty;
+                    $sizeId = $this->resolveCartSizeId($product, $item);
+                    if ($product->sizes->isNotEmpty()) {
+                        $size = $sizeId ? $product->sizes->firstWhere('id', $sizeId) : null;
+                        if (!$size || $size->status !== 'Active') {
+                            throw new \RuntimeException('A selected size is no longer available for ' . $product->productName . '.');
+                        }
+                    }
+                    $bucket = $this->inventoryBucket($product, $sizeId);
+                    $stockUnits = $this->stockUnitsForCartItem($item);
+                    if (!isset($requestedBuckets[$bucket['key']])) {
+                        $requestedBuckets[$bucket['key']] = [
+                            'product' => $product,
+                            'stock' => $bucket['stock'],
+                            'quantity' => 0,
+                        ];
+                    }
+                    $requestedBuckets[$bucket['key']]['quantity'] += (int) $item->qty * $stockUnits;
+                    $cartSizeIds[$item->rowId] = $sizeId;
+                    $cartSizeStockModes[$item->rowId] = $bucket['uses_size_stock'];
+                    $cartStockUnits[$item->rowId] = $stockUnits;
                     if ((int) $product->isFreeDelivery === 1) {
                         $freeDelivery = true;
                     }
                 }
 
-                // Recheck current stock before saving a pending order, without
-                // reserving/deducting anything. Final stock deduction happens on Completed.
-                foreach ($requestedQuantities as $productId => $quantity) {
-                    $liveProduct = Product::visible()->with('stockRecord')->findOrFail($productId);
-                    if ($liveProduct->isSoldOut() || $quantity > $liveProduct->availableStock()) {
-                        throw new \RuntimeException('Not enough stock for ' . $liveProduct->productName . '. Please adjust your cart.');
+                foreach ($requestedBuckets as $bucket) {
+                    if ($bucket['quantity'] > $bucket['stock']) {
+                        throw new \RuntimeException('Not enough stock for ' . $bucket['product']->productName . '. Please adjust your cart.');
                     }
                 }
 
@@ -483,7 +515,10 @@ class CartController extends Controller
                     $line->productPrice = $item->price;
                     $line->colorName = $item->options->colorName ?? null;
                     $line->sizeName = $item->options->sizeName ?? null;
+                    $line->size_id = $cartSizeIds[$item->rowId] ?? null;
+                    $line->size_stock_deducted = (bool) ($cartSizeStockModes[$item->rowId] ?? false);
                     $line->optionName = $item->options->optionName ?? null;
+                    $line->stock_units = $cartStockUnits[$item->rowId] ?? 1;
                     $line->save();
                 }
 
@@ -629,7 +664,10 @@ class CartController extends Controller
                 // Include colorName and sizeName from the cart options
                 $orderProducts->colorName = $item->options->colorName ?? null;
                 $orderProducts->sizeName = $item->options->sizeName ?? null;
+                $orderProducts->size_id = $this->resolveCartSizeId($item->model, $item);
+                $orderProducts->size_stock_deducted = $this->inventoryBucket($item->model, $orderProducts->size_id)['uses_size_stock'];
                 $orderProducts->optionName = $item->options->optionName ?? null;
+                $orderProducts->stock_units = $this->stockUnitsForCartItem($item);
                 $orderProducts->save();
             }
          
@@ -658,29 +696,60 @@ class CartController extends Controller
     }
     public function updateCartOptions(Request $request)
     {
+        $isCampaignItem = false;
         if ($request->has('key')) {
             $cartItem = Cart::get($request->key);
-    
+
             if ($cartItem) {
                 $existingOptions = $cartItem->options->toArray();
-                
-                // Extract new values from the request
-                $colorName = $request->input('colorName', $existingOptions['colorName']?? null);
-                $sizeName = $request->input('sizeName', $existingOptions['sizeName'] ?? null);
+                $isCampaignItem = array_key_exists('campaignPosition', $existingOptions);
+                $colorName = $request->input('colorName', $existingOptions['colorName'] ?? null);
+                $sizeName = $existingOptions['sizeName'] ?? null;
+                $sizeId = $existingOptions['sizeId'] ?? null;
                 $optionName = $request->input('optionName', $existingOptions['optionName'] ?? null);
-    
-                // Update cart item with merged options (keeping existing ones if not overwritten)
+                $stockUnits = OptionStockQuantity::fromName($optionName);
+                $product = null;
+
+                if ($request->has('sizeId') || $request->has('sizeName') || $request->has('optionName')) {
+                    $product = Product::with(['sizes', 'stockRecord'])->findOrFail($cartItem->id);
+                }
+
+                if ($request->has('sizeId')) {
+                    $size = $product->sizes->firstWhere('id', (int) $request->input('sizeId'));
+                    if (!$size || $size->status !== 'Active') {
+                        return response()->json(['status' => 'error', 'message' => 'The selected size is unavailable.'], 422);
+                    }
+                    $sizeId = (int) $size->id;
+                    $sizeName = $size->sizeName;
+                } elseif ($request->has('sizeName')) {
+                    $size = $product->sizes->firstWhere('sizeName', $request->input('sizeName'));
+                    if (!$size || $size->status !== 'Active') {
+                        return response()->json(['status' => 'error', 'message' => 'The selected size is unavailable.'], 422);
+                    }
+                    $sizeId = (int) $size->id;
+                    $sizeName = $size->sizeName;
+                }
+
+                if ($product) {
+                    $inventory = $this->cartInventory($product, $sizeId, $cartItem->rowId);
+                    if (((int) $cartItem->qty * $stockUnits) + $inventory['in_cart'] > $inventory['stock']) {
+                        return response()->json(['status' => 'error', 'message' => 'Not enough stock for the selected size or option.'], 422);
+                    }
+                }
+
                 Cart::update($cartItem->rowId, [
                     'options' => array_merge($existingOptions, [
                         'colorName' => $colorName,
                         'sizeName' => $sizeName,
+                        'sizeId' => $sizeId,
                         'optionName' => $optionName,
+                        'stockUnits' => $stockUnits,
                     ])
                 ]);
             }
         }
-    
-        return $this->renderCart();
+
+        return $isCampaignItem ? $this->renderCampaignCart() : $this->renderCart();
     }
 
     /**
@@ -699,7 +768,7 @@ class CartController extends Controller
             'selected' => 'required|in:0,1',
         ]);
 
-        $campaign = Campaign::with(['products.options', 'products.colors', 'products.sizes', 'product.options', 'product.colors', 'product.sizes'])
+        $campaign = Campaign::with(['products.options', 'products.colors', 'products.sizes', 'products.activeSizes', 'product.options', 'product.colors', 'product.sizes', 'product.activeSizes'])
             ->findOrFail((int) $request->input('campaign_id'));
 
         $campaignProducts = $campaign->products;
@@ -725,7 +794,10 @@ class CartController extends Controller
         if ($selected && !$existingCartItem) {
             $selectedOption = $campaignProduct->options->first();
             $selectedColor = $campaignProduct->colors->first();
-            $selectedSize = $campaignProduct->sizes->first();
+            $selectedSize = $campaignProduct->activeSizes->first();
+            if ($campaignProduct->sizes->isNotEmpty() && !$selectedSize) {
+                return response()->json(['status' => 'error', 'message' => 'No active sizes are available for this product.'], 422);
+            }
             $price = $campaignProduct->price();
             $optionName = null;
             $optionId = null;
@@ -752,6 +824,12 @@ class CartController extends Controller
                 $sizeName = $selectedSize->sizeName;
             }
 
+            $stockUnits = OptionStockQuantity::fromName($optionName);
+            $inventory = $this->cartInventory($campaignProduct, $selectedSize->id ?? null);
+            if ((int) $campaignProduct->isStockOut === 1 || $stockUnits > $inventory['remaining_stock']) {
+                return response()->json(['status' => 'error', 'message' => 'This product or selected size does not have enough stock for the selected option.'], 422);
+            }
+
             $campaignPosition = $campaignProducts->search(function ($product) use ($productId) {
                 return (int) $product->id === $productId;
             });
@@ -766,8 +844,10 @@ class CartController extends Controller
                     'colorName' => $colorName,
                     'colorId' => $colorId,
                     'sizeName' => $sizeName,
+                    'sizeId' => $selectedSize->id ?? null,
                     'optionName' => $optionName,
                     'optionId' => $optionId,
+                    'stockUnits' => $stockUnits,
                     'campaignPosition' => $campaignPosition,
                 ],
             ])->associate(Product::class);
@@ -814,12 +894,20 @@ class CartController extends Controller
         if (!$item) {
             return response()->json(['status' => 'error', 'message' => 'Cart item not found.'], 404);
         }
-        $product = Product::visible()->with('stockRecord')->find($item->id);
-        $otherQuantity = Cart::content()->filter(function ($line) use ($item) {
-            return (int) $line->id === (int) $item->id && $line->rowId !== $item->rowId;
-        })->sum('qty');
-        if (!$product || $product->isSoldOut() || (int) $data['quantity'] + (int) $otherQuantity > $product->availableStock()) {
-            return response()->json(['status' => 'error', 'message' => 'Not enough stock for this product.'], 422);
+        $product = Product::visible()->with(['stockRecord', 'sizes'])->find($item->id);
+        if (!$product || (int) $product->isStockOut === 1) {
+            return response()->json(['status' => 'error', 'message' => 'This product is no longer available.'], 422);
+        }
+        $sizeId = $this->resolveCartSizeId($product, $item);
+        if ($product->sizes->isNotEmpty()) {
+            $size = $sizeId ? $product->sizes->firstWhere('id', $sizeId) : null;
+            if (!$size || $size->status !== 'Active') {
+                return response()->json(['status' => 'error', 'message' => 'The selected size is no longer available.'], 422);
+            }
+        }
+        $inventory = $this->cartInventory($product, $sizeId, $item->rowId);
+        if (((int) $data['quantity'] * $this->stockUnitsForCartItem($item)) + $inventory['in_cart'] > $inventory['stock']) {
+            return response()->json(['status' => 'error', 'message' => 'Not enough stock for the selected size.'], 422);
         }
         Cart::update($item->rowId, (int) $data['quantity']);
 
@@ -842,7 +930,7 @@ class CartController extends Controller
         ]);
 
         $cartItem = Cart::get($request->input('key'));
-        $product = Product::with('options')->findOrFail($cartItem->id);
+        $product = Product::with(['options', 'sizes', 'stockRecord'])->findOrFail($cartItem->id);
         $option = $product->options->firstWhere('id', (int) $request->input('option_id'));
 
         if (!$option) {
@@ -858,11 +946,19 @@ class CartController extends Controller
             ? (float) $optionPrice
             : (float) $product->price();
 
+        $stockUnits = OptionStockQuantity::fromName($option->optionName);
+        $sizeId = $this->resolveCartSizeId($product, $cartItem);
+        $inventory = $this->cartInventory($product, $sizeId, $cartItem->rowId);
+        if (((int) $cartItem->qty * $stockUnits) + $inventory['in_cart'] > $inventory['stock']) {
+            return response()->json(['status' => 'error', 'message' => 'Not enough stock for the selected option.'], 422);
+        }
+
         Cart::update($cartItem->rowId, [
             'price' => $price,
             'options' => array_merge($existingOptions, [
                 'optionName' => $option->optionName,
                 'optionId' => (int) $option->id,
+                'stockUnits' => $stockUnits,
             ]),
         ]);
 
@@ -925,6 +1021,66 @@ class CartController extends Controller
         return view('website.partials.campaign_order_details')->render();
     }
 
+
+    protected function resolveCartSizeId(Product $product, $item): ?int
+    {
+        $product->loadMissing('sizes');
+        $sizeId = (int) ($item->options->sizeId ?? 0);
+        if ($sizeId) {
+            return $sizeId;
+        }
+        $sizeName = $item->options->sizeName ?? null;
+        if ($sizeName) {
+            $size = $product->sizes->firstWhere('sizeName', $sizeName);
+            return $size ? (int) $size->id : null;
+        }
+        return null;
+    }
+
+    protected function stockUnitsForCartItem($item): int
+    {
+        return max(1, (int) ($item->options->stockUnits ?? OptionStockQuantity::fromName($item->options->optionName ?? null)));
+    }
+
+    protected function maxCartQuantity($item): int
+    {
+        $sizeId = $this->resolveCartSizeId($item->model, $item);
+        $inventory = $this->cartInventory($item->model, $sizeId, $item->rowId);
+        return max(1, min(10, (int) floor($inventory['remaining_stock'] / $this->stockUnitsForCartItem($item))));
+    }
+
+    protected function inventoryBucket(Product $product, $sizeId = null): array
+    {
+        $product->loadMissing('sizes', 'stockRecord');
+        $size = $sizeId ? $product->sizes->firstWhere('id', (int) $sizeId) : null;
+        $usesSizeStock = $size && $size->pivot->stock !== null;
+        return [
+            'key' => $usesSizeStock ? 'size:' . $product->id . ':' . $size->id : 'product:' . $product->id,
+            'stock' => $usesSizeStock ? max(0, (int) $size->pivot->stock) : $product->availableStock(),
+            'size_id' => $size ? (int) $size->id : null,
+            'uses_size_stock' => (bool) $usesSizeStock,
+        ];
+    }
+
+    protected function cartInventory(Product $product, $sizeId = null, $excludeRowId = null): array
+    {
+        $bucket = $this->inventoryBucket($product, $sizeId);
+        $inCart = Cart::content()->filter(function ($line) use ($product, $bucket, $excludeRowId) {
+            if ((int) $line->id !== (int) $product->id || ($excludeRowId && $line->rowId === $excludeRowId)) {
+                return false;
+            }
+            $lineSizeId = $this->resolveCartSizeId($product, $line);
+            return $this->inventoryBucket($product, $lineSizeId)['key'] === $bucket['key'];
+        })->sum(function ($line) {
+            return (int) $line->qty * $this->stockUnitsForCartItem($line);
+        });
+
+        return array_merge($bucket, [
+            'in_cart' => (int) $inCart,
+            'remaining_stock' => max(0, $bucket['stock'] - (int) $inCart),
+        ]);
+    }
+
     protected function renderCart()
     {
         ob_start(); // Start output buffering
@@ -960,7 +1116,7 @@ class CartController extends Controller
     
                                         <td class="product-name">
                                             <span class="d-block"><?php echo e($item->model->productName); ?></span>
-                                            <small class="lk-cart-stock">Stock: <?php echo $item->model->isSoldOut() ? 0 : $item->model->availableStock(); ?> pcs</small>
+                                            <small class="lk-cart-stock">Stock: <?php echo $item->model->isSoldOutForSize($this->resolveCartSizeId($item->model, $item)) ? 0 : $item->model->availableStockForSize($this->resolveCartSizeId($item->model, $item)); ?> pcs</small>
                                             <?php if ($item->options->colorName){ ?>
                                                 <small class="text-muted">Color: <?php echo $item->options->colorName; ?>,</small>
                                             <?php } ?>
@@ -983,7 +1139,7 @@ class CartController extends Controller
                                                 <div class="input-group-prepend">
                                                     <button class="btn btn-light btn-number" type="button" data-type="plus" data-field="quantity[<?php echo $item->id; ?>]"> + </button>
                                                 </div>
-                                                <input type="text" name="quantity[<?php echo $item->id; ?>]" class="form-control input-number" value="<?php echo $item->qty; ?>" min="1" max="<?php echo max(1, min(10, $item->model->availableStock())); ?>" onchange="updateQuantity('<?php echo $item->rowId; ?>', this)">
+                                                <input type="text" name="quantity[<?php echo $item->id; ?>]" class="form-control input-number" value="<?php echo $item->qty; ?>" min="1" max="<?php echo $this->maxCartQuantity($item); ?>" onchange="updateQuantity('<?php echo $item->rowId; ?>', this)">
                                                 <div class="input-group-append">
                                                     <button class="btn btn-light btn-number" type="button" data-type="minus" data-field="quantity[<?php echo $item->id; ?>]"> − </button>
                                                 </div>

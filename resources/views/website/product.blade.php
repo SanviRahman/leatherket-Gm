@@ -40,6 +40,42 @@
 							<h4 class="title">{{ $product->productName  }}</h4>
 							<div class="row">
 							    
+                            @php
+                                $activeSizes = $product->activeSizes;
+                                $hasAssignedSizes = $product->sizes->isNotEmpty();
+                                $cartQuantityForSize = function ($sizeId) use ($product) {
+                                    $selectedSize = $sizeId ? $product->sizes->firstWhere('id', (int) $sizeId) : null;
+                                    $usesSizeStock = $selectedSize && $selectedSize->pivot->stock !== null;
+
+                                    return (int) \Gloudemans\Shoppingcart\Facades\Cart::content()->filter(function ($item) use ($product, $sizeId, $usesSizeStock) {
+                                        if ((int) $item->id !== (int) $product->id) {
+                                            return false;
+                                        }
+                                        $lineSizeId = (int) ($item->options->sizeId ?? 0);
+                                        if (!$lineSizeId && !empty($item->options->sizeName)) {
+                                            $lineSize = $product->sizes->firstWhere('sizeName', $item->options->sizeName);
+                                            $lineSizeId = $lineSize ? (int) $lineSize->id : 0;
+                                        }
+                                        $lineSize = $lineSizeId ? $product->sizes->firstWhere('id', $lineSizeId) : null;
+                                        $lineUsesSizeStock = $lineSize && $lineSize->pivot->stock !== null;
+
+                                        return $usesSizeStock
+                                            ? ($lineUsesSizeStock && $lineSizeId === (int) $sizeId)
+                                            : !$lineUsesSizeStock;
+                                    })->sum(function ($item) {
+                                        $units = $item->options->stockUnits ?? \App\Support\OptionStockQuantity::fromName($item->options->optionName ?? null);
+                                        return (int) $item->qty * max(1, (int) $units);
+                                    });
+                                };
+                                $initialSize = $activeSizes->first();
+                                $initialOption = $product->options->first();
+                                $initialOptionStockUnits = \App\Support\OptionStockQuantity::fromName($initialOption->optionName ?? null);
+                                $detailStock = $hasAssignedSizes && $activeSizes->isEmpty() ? 0 : ($initialSize ? $product->availableStockForSize($initialSize->id) : $product->availableStock());
+                                $detailCartCount = $cartQuantityForSize($initialSize ? $initialSize->id : null);
+                                $detailAddableStock = max(0, $detailStock - $detailCartCount);
+                                $detailCannotAdd = (int) $product->isStockOut === 1 || ($hasAssignedSizes && $activeSizes->isEmpty()) || (int) floor($detailAddableStock / $initialOptionStockUnits) < 1;
+                            @endphp
+
                                 @if ($product->colors->isNotEmpty())
                                     <div class="col-md-6 mb-3">
                                         <label class="form-label d-block font-weight-bolder">Select Color</label>
@@ -61,17 +97,19 @@
                                     </div>
                                 @endif
 
-                                @if ($product->sizes->isNotEmpty())
+                                @if ($product->sizes->isNotEmpty() && $product->activeSizes->isNotEmpty())
                                     <div class="col-md-6 mb-3">
                                         <label class="form-label d-block font-weight-bolder">Select Size</label>
                                         <div class="btn-group-toggle" data-toggle="buttons">
-                                            @foreach ($product->sizes as $index => $size)
+                                            @foreach ($product->activeSizes as $index => $size)
                                                 <label class="btn btn-outline-secondary {{ $index === 0 ? 'active' : '' }}">
                                                     <input 
                                                         type="radio" 
                                                         name="size" 
                                                         id="size-{{ $size->id }}" 
                                                         value="{{ $size->id }}" 
+                                                        data-stock="{{ $size->pivot->stock !== null ? max(0, (int) $size->pivot->stock) : $product->availableStock() }}"
+                                                        data-in-cart="{{ $cartQuantityForSize($size->id) }}"
                                                         autocomplete="off" 
                                                         {{ $index === 0 ? 'checked' : '' }}
                                                     >
@@ -92,6 +130,7 @@
                                                         name="option" 
                                                         id="option-{{ $option->id }}" 
                                                         value="{{ $option->id }}" 
+                                                        data-stock-units="{{ \App\Support\OptionStockQuantity::fromName($option->optionName) }}"
                                                         autocomplete="off" 
                                                         {{ $index === 0 ? 'checked' : '' }}
                                                          onchange="
@@ -106,21 +145,19 @@
                                 @endif
 
                             </div> <!-- options row -->
-                            @php
-                                $detailStock = $product->isSoldOut() ? 0 : $product->availableStock();
-                                $detailCartCount = (int) \Gloudemans\Shoppingcart\Facades\Cart::content()->filter(function ($item) use ($product) {
-                                    return (int) $item->id === (int) $product->id;
-                                })->sum('qty');
-                                $detailAddableStock = max(0, $detailStock - $detailCartCount);
-                                $detailCannotAdd = $product->isSoldOut() || $detailAddableStock === 0;
-                            @endphp
+
                             <div class="leatherket-purchase-panel">
                                 <div class="leatherket-inventory mb-3" role="status">
                                     <span class="lk-product-code">Product Code: {{ $product->productCode }}</span>
-                                    @if($product->isSoldOut())
-                                        <span class="leatherket-stock-label leatherket-stock-empty"><i class="fa fa-times" aria-hidden="true"></i> Stock: 0 pcs (Sold out)</span>
-                                    @else
-                                        <span class="leatherket-stock-label"><i class="fa fa-check" aria-hidden="true"></i> Available stock: {{ number_format($detailStock) }} pcs</span>
+                                    <span id="lk-detail-stock" data-stock-out="{{ (int) $product->isStockOut }}" data-stock="{{ $detailStock }}" data-in-cart="{{ $detailCartCount }}" class="leatherket-stock-label {{ $detailStock <= 0 || (int) $product->isStockOut === 1 ? 'leatherket-stock-empty' : '' }}">
+                                        @if($detailStock <= 0 || (int) $product->isStockOut === 1)
+                                            <i class="fa fa-times" aria-hidden="true"></i> Stock: 0 pcs (Sold out)
+                                        @else
+                                            <i class="fa fa-check" aria-hidden="true"></i> Available stock: {{ number_format($detailStock) }} pcs
+                                        @endif
+                                    </span>
+                                    @if($hasAssignedSizes && $activeSizes->isEmpty())
+                                        <span class="text-danger">No active sizes are currently available.</span>
                                     @endif
                                     <span class="leatherket-stock-extra" id="lk-detail-cart-count">In your cart: {{ $detailCartCount }} pcs | Can add: {{ $detailAddableStock }} pcs</span>
                                 </div>
@@ -130,7 +167,7 @@
                                     <div class="input-group-prepend">
                                         <button class="btn btn-light lk-qty-btn" type="button" data-type="minus" data-field="quantity" aria-label="Decrease quantity" {{ $detailCannotAdd ? 'disabled' : '' }}>−</button>
                                     </div>
-                                    <input type="number" id="leatherket-product-quantity" class="form-control lk-qty-input" value="1" name="quantity" min="1" max="{{ max(1, min(10, $detailAddableStock)) }}" inputmode="numeric" aria-label="Quantity" {{ $detailCannotAdd ? 'disabled' : '' }}>
+                                    <input type="number" id="leatherket-product-quantity" class="form-control lk-qty-input" value="1" name="quantity" min="1" max="{{ max(1, min(10, (int) floor($detailAddableStock / $initialOptionStockUnits))) }}" inputmode="numeric" aria-label="Quantity" {{ $detailCannotAdd ? 'disabled' : '' }}>
                                     <div class="input-group-append">
                                         <button class="btn btn-light lk-qty-btn" type="button" data-type="plus" data-field="quantity" aria-label="Increase quantity" {{ $detailCannotAdd ? 'disabled' : '' }}>+</button>
                                     </div>
@@ -246,7 +283,7 @@
                 item_id: "{{ $product->id }}", // Product ID
                 price: "{{ $product->productSalePrice }}", // Product Price
                 item_category: "{{ $product->category->name ?? 'Uncategorized' }}", // Product Category
-                item_variant: "{{ $product->colors->first()->colorName ?? '' }} {{ $product->sizes->first()->sizeName ?? '' }}", // Default Variant
+                item_variant: "{{ $product->colors->first()->colorName ?? '' }} {{ $product->activeSizes->first()->sizeName ?? '' }}", // Default Variant
                 quantity: 1,
                 currency: "BDT"
             }]
@@ -265,6 +302,55 @@
 
 <script>
     (function () {
+        var quantityInput = document.querySelector('#leatherket-product-quantity');
+        var stockLabel = document.querySelector('#lk-detail-stock');
+        var cartCountLabel = document.querySelector('#lk-detail-cart-count');
+        var quantityButtons = document.querySelectorAll('.leatherket-quantity-spinner .lk-qty-btn');
+        var purchaseButtons = document.querySelectorAll('.leatherket-purchase-buttons button');
+
+        function selectedStockUnits() {
+            var option = document.querySelector('input[name="option"]:checked');
+            return option ? Math.max(1, Number(option.dataset.stockUnits) || 1) : 1;
+        }
+
+        function updateSelectedSize(input) {
+            var stock = Math.max(0, Number(input ? input.dataset.stock : stockLabel.dataset.stock) || 0);
+            var inCart = Math.max(0, Number(input ? input.dataset.inCart : stockLabel.dataset.inCart) || 0);
+            var remaining = Math.max(0, stock - inCart);
+            var maxQuantity = Math.min(10, Math.floor(remaining / selectedStockUnits()));
+            var productStockOut = stockLabel && stockLabel.dataset.stockOut === '1';
+            var unavailable = productStockOut || maxQuantity < 1;
+
+            if (stockLabel) {
+                stockLabel.classList.toggle('leatherket-stock-empty', productStockOut || stock === 0);
+                stockLabel.innerHTML = productStockOut || stock === 0
+                    ? '<i class="fa fa-times" aria-hidden="true"></i> Stock: 0 pcs (Sold out)'
+                    : '<i class="fa fa-check" aria-hidden="true"></i> Available stock: ' + stock.toLocaleString() + ' pcs';
+            }
+            if (cartCountLabel) {
+                cartCountLabel.textContent = 'In your cart: ' + inCart + ' pcs | Can add: ' + remaining + ' pcs';
+            }
+            if (quantityInput) {
+                quantityInput.max = Math.max(1, maxQuantity);
+                quantityInput.value = 1;
+                quantityInput.disabled = unavailable;
+            }
+            quantityButtons.forEach(function (button) { button.disabled = unavailable; });
+            purchaseButtons.forEach(function (button) { button.disabled = unavailable; });
+        }
+
+        $(document).on('change', 'input[name="size"]', function () {
+            updateSelectedSize(this);
+        });
+
+        $(document).on('change', 'input[name="option"]', function () {
+            var selectedSize = document.querySelector('input[name="size"]:checked');
+            updateSelectedSize(selectedSize);
+        });
+
+        var selectedSize = document.querySelector('input[name="size"]:checked');
+        updateSelectedSize(selectedSize);
+
         var input = document.querySelector('#leatherket-product-quantity');
         if (!input) return;
         var holder = input.closest('.leatherket-quantity-spinner');

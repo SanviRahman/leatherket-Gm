@@ -5,10 +5,13 @@
         || $product->sizes->isNotEmpty()
         || $product->options->isNotEmpty();
     $soldOut = $product->isSoldOut();
-    $stockCount = $soldOut ? 0 : $product->availableStock();
+    $stockCount = $soldOut ? 0 : $product->availableStockTotal();
     $cartCountForProduct = (int) \Gloudemans\Shoppingcart\Facades\Cart::content()->filter(function ($item) use ($product) {
         return (int) $item->id === (int) $product->id;
-    })->sum('qty');
+    })->sum(function ($item) {
+        $units = $item->options->stockUnits ?? \App\Support\OptionStockQuantity::fromName($item->options->optionName ?? null);
+        return (int) $item->qty * max(1, (int) $units);
+    });
     $freeDelivery = (int) $product->isFreeDelivery === 1;
 @endphp
 <article class="lk-product-card">

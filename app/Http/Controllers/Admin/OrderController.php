@@ -16,6 +16,7 @@ use App\Product;
 use App\Setting;
 use App\Stock;
 use App\Services\OrderStockService;
+use App\Support\OptionStockQuantity;
 use App\Store;
 use App\User;
 use App\Zone;
@@ -412,32 +413,47 @@ class OrderController extends Controller
             $customer->customerAddress = $request['data']['customerAddress'];
             $customer->update();
             
-            // Soft delete the order products related to the order ID
-            OrderProducts::where('order_id', $id)->delete();
-            
-            // Now fetch the old soft-deleted products for that order
-            $oldOrderProducts = OrderProducts::onlyTrashed()->where('order_id', $id)->get();
-            
-            // Force delete the old soft-deleted products
-            foreach ($oldOrderProducts as $oldProduct) {
-                $oldProduct->forceDelete();
-            }
-            
-            foreach ($products as $product) {
-                $orderProducts = new OrderProducts();
-                $orderProducts->order_id = $id;
-                $orderProducts->product_id = $product['productID'];
-                $orderProducts->productCode = $product['productCode'];
-                $orderProducts->productName = $product['productName'];
-                $orderProducts->quantity = $product['productQuantity'];
-                
-                $orderProducts->colorName = $product['productColor']??null;
-                $orderProducts->sizeName = $product['productSize']??null;
-                $orderProducts->optionName = $product['productOption']??null;
-                
-                $orderProducts->productPrice = $product['productPrice'];
-                $orderProducts->save();
-            }
+            DB::transaction(function () use ($id, $products) {
+                $lockedOrder = Order::whereKey($id)->lockForUpdate()->firstOrFail();
+                $wasStockDeducted = (bool) $lockedOrder->stock_deducted;
+                if ($wasStockDeducted) {
+                    app(OrderStockService::class)->release($lockedOrder);
+                }
+
+                OrderProducts::where('order_id', $id)->delete();
+                $oldOrderProducts = OrderProducts::onlyTrashed()->where('order_id', $id)->get();
+                foreach ($oldOrderProducts as $oldProduct) {
+                    $oldProduct->forceDelete();
+                }
+
+                foreach ($products as $product) {
+                    $orderProducts = new OrderProducts();
+                    $orderProducts->order_id = $id;
+                    $orderProducts->product_id = $product['productID'];
+                    $orderProducts->productCode = $product['productCode'];
+                    $orderProducts->productName = $product['productName'];
+                    $orderProducts->quantity = $product['productQuantity'];
+                    $orderProducts->colorName = $product['productColor'] ?? null;
+                    $orderProducts->sizeName = $product['productSize'] ?? null;
+                    $orderProducts->size_id = !empty($product['productSize'])
+                        ? DB::table('product_size')->join('sizes', 'sizes.id', '=', 'product_size.size_id')
+                            ->where('product_size.product_id', $product['productID'])
+                            ->where('sizes.sizeName', $product['productSize'])
+                            ->value('sizes.id')
+                        : null;
+                    $orderProducts->size_stock_deducted = $orderProducts->size_id
+                        ? DB::table('product_size')->where('product_id', $product['productID'])->where('size_id', $orderProducts->size_id)->value('stock') !== null
+                        : false;
+                    $orderProducts->optionName = $product['productOption'] ?? null;
+                    $orderProducts->stock_units = OptionStockQuantity::fromName($orderProducts->optionName);
+                    $orderProducts->productPrice = $product['productPrice'];
+                    $orderProducts->save();
+                }
+
+                if ($wasStockDeducted && !in_array($lockedOrder->status, ['Canceled', 'Cancelled', 'Return'], true)) {
+                    app(OrderStockService::class)->reserve($lockedOrder);
+                }
+            }, 3);
             $notification = new Notification();
             $notification->order_id = $order->id;
             $notification->notificaton = Auth::user()->name . ' Update Order Details';

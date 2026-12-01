@@ -15,7 +15,7 @@ class SizeController extends Controller
 
     public function create()
     {
-        return datatables()->of(Size::latest()->get())
+        return datatables()->of(Size::ordered()->get())
             ->addColumn('action', function(Size $data) {
                 return "<a href='javascript:void(0);' data-id='" .$data->id."' class='action-icon btn-edit'> <i class='fas fa-1x fa-edit'></i></a>
                     <a href='javascript:void(0);' data-id='" .$data->id. "' class='action-icon btn-delete'> <i class='fas fa-trash-alt'></i></a>";

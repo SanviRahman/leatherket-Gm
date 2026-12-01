@@ -8,10 +8,6 @@ use App\Stock;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
-/**
- * Stock deducted ONLY when an order status is changed to Completed.
- * Call inside a DB::transaction(). Uses row locks to prevent overselling.
- */
 class OrderStockService
 {
     public function reserve(Order $order): void
@@ -21,19 +17,48 @@ class OrderStockService
             return;
         }
 
-        $quantities = $this->quantities($lockedOrder);
-        if (!$quantities) {
+        $requirements = $this->requirements($lockedOrder, 'current', true);
+        if (empty($requirements['buckets'])) {
             throw new RuntimeException('Cannot reserve stock for an empty order.');
         }
 
-        // Always acquire stock locks in product-id order to reduce deadlocks.
-        foreach ($quantities as $productId => $quantity) {
-            $stock = Stock::where('product_id', $productId)->lockForUpdate()->first();
-            if (!$stock || (int) $stock->stock < $quantity) {
-                throw new RuntimeException('Insufficient stock for product ID ' . $productId . '. Please update your cart.');
+        $productIds = [];
+        foreach ($requirements['buckets'] as $bucket) {
+            if ($bucket['type'] === 'product') {
+                $productIds[] = $bucket['product_id'];
             }
-            $stock->stock = (int) $stock->stock - $quantity;
-            $stock->save();
+        }
+
+        $stocks = $productIds
+            ? Stock::whereIn('product_id', array_unique($productIds))->orderBy('product_id')->lockForUpdate()->get()->keyBy('product_id')
+            : collect();
+
+        foreach ($requirements['buckets'] as $bucket) {
+            if ($bucket['type'] === 'size') {
+                $pivot = $requirements['pivots'][$bucket['product_id'] . ':' . $bucket['size_id']] ?? null;
+                if (!$pivot || (int) $pivot->stock < $bucket['quantity']) {
+                    $available = $pivot ? (int) $pivot->stock : 0;
+                    throw new RuntimeException($this->stockError($bucket, $available));
+                }
+                DB::table('product_size')->where('product_id', $bucket['product_id'])->where('size_id', $bucket['size_id'])->update([
+                    'stock' => (int) $pivot->stock - $bucket['quantity'],
+                    'updated_at' => now(),
+                ]);
+            } else {
+                $stock = $stocks->get($bucket['product_id']);
+                if (!$stock || (int) $stock->stock < $bucket['quantity']) {
+                    $available = $stock ? (int) $stock->stock : 0;
+                    throw new RuntimeException($this->stockError($bucket, $available));
+                }
+                $stock->stock = (int) $stock->stock - $bucket['quantity'];
+                $stock->save();
+            }
+        }
+
+        foreach ($requirements['assignments'] as $assignment) {
+            $assignment['item']->size_id = $assignment['size_id'];
+            $assignment['item']->size_stock_deducted = $assignment['uses_size_stock'];
+            $assignment['item']->save();
         }
 
         $lockedOrder->stock_deducted = true;
@@ -48,13 +73,36 @@ class OrderStockService
             return;
         }
 
-        foreach ($this->quantities($lockedOrder) as $productId => $quantity) {
-            $stock = Stock::where('product_id', $productId)->lockForUpdate()->first();
-            if (!$stock) {
-                throw new RuntimeException('Missing inventory row for product ID ' . $productId . '.');
+        $requirements = $this->requirements($lockedOrder, 'recorded', true);
+        $productIds = [];
+        foreach ($requirements['buckets'] as $bucket) {
+            if ($bucket['type'] === 'product') {
+                $productIds[] = $bucket['product_id'];
             }
-            $stock->stock = (int) $stock->stock + $quantity;
-            $stock->save();
+        }
+
+        $stocks = $productIds
+            ? Stock::whereIn('product_id', array_unique($productIds))->orderBy('product_id')->lockForUpdate()->get()->keyBy('product_id')
+            : collect();
+
+        foreach ($requirements['buckets'] as $bucket) {
+            if ($bucket['type'] === 'size') {
+                $pivot = $requirements['pivots'][$bucket['product_id'] . ':' . $bucket['size_id']] ?? null;
+                if (!$pivot) {
+                    throw new RuntimeException('Missing size inventory for product ID ' . $bucket['product_id'] . ', size ID ' . $bucket['size_id'] . '.');
+                }
+                DB::table('product_size')->where('product_id', $bucket['product_id'])->where('size_id', $bucket['size_id'])->update([
+                    'stock' => max(0, (int) $pivot->stock) + $bucket['quantity'],
+                    'updated_at' => now(),
+                ]);
+            } else {
+                $stock = $stocks->get($bucket['product_id']);
+                if (!$stock) {
+                    throw new RuntimeException('Missing inventory row for product ID ' . $bucket['product_id'] . '.');
+                }
+                $stock->stock = (int) $stock->stock + $bucket['quantity'];
+                $stock->save();
+            }
         }
 
         $lockedOrder->stock_deducted = false;
@@ -62,14 +110,6 @@ class OrderStockService
         $order->stock_deducted = false;
     }
 
-    /**
-     * Check stock before calling an external courier API. This does NOT deduct it.
-     * $queued tracks quantities of other orders about to be submitted in the
-     * same courier batch so we do not knowingly over-allocate one product.
-     * The definitive check still happens under a row lock in reserve().
-     *
-     * @return array Product ID => quantity required by this order.
-     */
     public function checkAvailability(Order $order, array $queued = []): array
     {
         $current = Order::findOrFail($order->id);
@@ -77,32 +117,47 @@ class OrderStockService
             return [];
         }
 
-        $quantities = $this->quantities($current);
-        if (empty($quantities)) {
+        $requirements = $this->requirements($current, 'current', false);
+        if (empty($requirements['buckets'])) {
             throw new RuntimeException('Cannot send an empty order to courier.');
         }
 
-        foreach ($quantities as $productId => $quantity) {
-            $stock = Stock::where('product_id', $productId)->first();
-            $available = $stock ? (int) $stock->stock : 0;
-            $requested = $quantity + (int) ($queued[$productId] ?? 0);
+        $productIds = [];
+        foreach ($requirements['buckets'] as $bucket) {
+            if ($bucket['type'] === 'product') {
+                $productIds[] = $bucket['product_id'];
+            }
+        }
+        $stocks = $productIds
+            ? Stock::whereIn('product_id', array_unique($productIds))->get()->keyBy('product_id')
+            : collect();
+
+        foreach ($requirements['buckets'] as $key => $bucket) {
+            if ($bucket['type'] === 'size') {
+                $pivot = $requirements['pivots'][$bucket['product_id'] . ':' . $bucket['size_id']] ?? null;
+                $available = $pivot ? (int) $pivot->stock : 0;
+            } else {
+                $stock = $stocks->get($bucket['product_id']);
+                $available = $stock ? (int) $stock->stock : 0;
+            }
+
+            $requested = $bucket['quantity'] + (int) ($queued[$key] ?? 0);
             if ($requested > $available) {
                 throw new RuntimeException(
-                    'Insufficient stock for product ID ' . $productId .
-                    '. Available: ' . $available . ', required: ' . $requested .
-                    '. Update stock or correct order quantity before sending to courier.'
+                    $this->stockError($bucket, $available, $requested) .
+                    ' Update stock or correct order quantity before sending to courier.'
                 );
             }
         }
 
-        return $quantities;
+        $result = [];
+        foreach ($requirements['buckets'] as $key => $bucket) {
+            $result[$key] = $bucket['quantity'];
+        }
+
+        return $result;
     }
 
-    /**
-     * A courier API has confirmed a parcel. Update stock and order together.
-     * When stock cannot be deducted, do not falsely mark the order Completed.
-     * Keep remote identifiers where available to prevent accidental resending.
-     */
     public function completeCourierOrder(
         Order $order,
         int $courierId,
@@ -124,8 +179,6 @@ class OrderStockService
                 $locked->save();
             }, 3);
         } catch (RuntimeException $exception) {
-            // The shipment may already exist outside our database. Persist its
-            // IDs for manual reconciliation, without marking stock as deducted.
             if ($consignmentId !== null || $trackingCode !== null) {
                 DB::transaction(function () use ($order, $courierId, $consignmentId, $trackingCode) {
                     $locked = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
@@ -147,7 +200,6 @@ class OrderStockService
         }
     }
 
-    /** Stock changes are idempotent across all Order Status controllers. */
     public function onStatusChange(Order $order, string $newStatus): void
     {
         if (in_array($newStatus, ['Canceled', 'Cancelled', 'Return'], true)) {
@@ -155,28 +207,101 @@ class OrderStockService
             return;
         }
 
-        // Completed is the ONLY status that deducts inventory.
-        // Previously deducted orders keep stock_deducted=1 and are never deducted again.
         if ($newStatus === 'Completed') {
             $this->reserve($order);
         }
     }
 
-    private function quantities(Order $order): array
+    private function requirements(Order $order, string $source, bool $lock): array
     {
-        $rows = OrderProducts::where('order_id', $order->id)
-            ->selectRaw('product_id, SUM(quantity) as total_quantity')
-            ->groupBy('product_id')
-            ->orderBy('product_id')
-            ->get();
-        $quantities = [];
-        foreach ($rows as $row) {
-            $qty = (int) $row->total_quantity;
-            if ($qty <= 0) {
-                throw new RuntimeException('Invalid ordered quantity for product ID ' . $row->product_id . '.');
+        $items = OrderProducts::where('order_id', $order->id)
+            ->orderBy('product_id')->orderBy('size_id')->orderBy('id')->get();
+
+        $resolvedSizes = [];
+        $productIds = [];
+        foreach ($items as $item) {
+            $productId = (int) $item->product_id;
+            $productIds[] = $productId;
+            $sizeId = (int) $item->size_id;
+            if (!$sizeId && !empty($item->sizeName)) {
+                $sizeId = (int) DB::table('product_size')
+                    ->join('sizes', 'sizes.id', '=', 'product_size.size_id')
+                    ->where('product_size.product_id', $productId)
+                    ->where('sizes.sizeName', $item->sizeName)
+                    ->value('sizes.id');
             }
-            $quantities[(int) $row->product_id] = $qty;
+            $resolvedSizes[$item->id] = $sizeId ?: null;
+            if ($sizeId && ($source === 'current' || (bool) $item->size_stock_deducted)) {
+                $productIds[] = $productId;
+            }
         }
-        return $quantities;
+
+        $productIds = array_values(array_unique($productIds));
+        $pivotRows = collect();
+        if ($source === 'current' || $items->contains(function ($item) {
+            return (bool) $item->size_stock_deducted;
+        })) {
+            $pivotQuery = DB::table('product_size')->whereIn('product_id', $productIds)
+                ->orderBy('product_id')->orderBy('size_id');
+            if ($lock) {
+                $pivotQuery->lockForUpdate();
+            }
+            $pivotRows = $pivotQuery->get()->keyBy(function ($row) {
+                return $row->product_id . ':' . $row->size_id;
+            });
+        }
+
+        $buckets = [];
+        $assignments = [];
+        foreach ($items as $item) {
+            $productId = (int) $item->product_id;
+            $sizeId = $resolvedSizes[$item->id];
+            $pivot = $sizeId ? $pivotRows->get($productId . ':' . $sizeId) : null;
+            $usesSizeStock = (bool) $item->size_stock_deducted;
+
+            if ($usesSizeStock && !$pivot) {
+                throw new RuntimeException('Missing size inventory for product ID ' . $productId . ', size ID ' . $sizeId . '.');
+            }
+
+            $quantity = (int) $item->quantity * max(1, (int) $item->stock_units);
+            if ($quantity <= 0) {
+                throw new RuntimeException('Invalid ordered quantity for product ID ' . $productId . '.');
+            }
+
+            $key = $usesSizeStock ? 'size:' . $productId . ':' . $sizeId : 'product:' . $productId;
+            if (!isset($buckets[$key])) {
+                $buckets[$key] = [
+                    'type' => $usesSizeStock ? 'size' : 'product',
+                    'product_id' => $productId,
+                    'size_id' => $usesSizeStock ? $sizeId : null,
+                    'size_name' => $item->sizeName,
+                    'quantity' => 0,
+                ];
+            }
+            $buckets[$key]['quantity'] += $quantity;
+            $assignments[$item->id] = [
+                'item' => $item,
+                'size_id' => $sizeId,
+                'uses_size_stock' => (bool) $usesSizeStock,
+            ];
+        }
+
+        ksort($buckets);
+        return [
+            'buckets' => $buckets,
+            'assignments' => $assignments,
+            'pivots' => $pivotRows->all(),
+        ];
+    }
+
+    private function stockError(array $bucket, int $available, ?int $requested = null): string
+    {
+        $requested = $requested ?? $bucket['quantity'];
+        $label = 'product ID ' . $bucket['product_id'];
+        if ($bucket['type'] === 'size') {
+            $label .= ', size ' . ($bucket['size_name'] ?: 'ID ' . $bucket['size_id']);
+        }
+
+        return 'Insufficient stock for ' . $label . '. Available: ' . $available . ', required: ' . $requested . '.';
     }
 }

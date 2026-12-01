@@ -1,0 +1,1 @@
+a:4:{s:16:"checkout_session";O:35:"Ramsey\Uuid\Lazy\LazyUuidFromString":1:{s:6:"string";s:36:"2ad7d1eb-c7ff-4219-898e-24497201e220";}s:6:"_token";s:40:"aQb1mNsqLN6ok3YueHIWsLAGsPVLc7nD2lu7UQJq";s:9:"_previous";a:1:{s:3:"url";s:21:"http://127.0.0.1:8000";}s:6:"_flash";a:2:{s:3:"old";a:0:{}s:3:"new";a:0:{}}}

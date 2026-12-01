@@ -44,6 +44,14 @@
                             $selectedColorId = $item->options->colorId ?? null;
                             $selectedColorName = $item->options->colorName ?? null;
                             $selectedSizeName = $item->options->sizeName ?? null;
+                            $selectedSizeId = (int) ($item->options->sizeId ?? 0);
+                            if (!$selectedSizeId && $selectedSizeName) {
+                                $matchedSize = $item->model->sizes->firstWhere('sizeName', $selectedSizeName);
+                                $selectedSizeId = $matchedSize ? (int) $matchedSize->id : 0;
+                            }
+                            $selectedSize = $selectedSizeId ? $item->model->sizes->firstWhere('id', $selectedSizeId) : null;
+                            $selectedSizeStock = $selectedSize ? $item->model->availableStockForSize($selectedSizeId) : $item->model->availableStock();
+                            $selectedOptionStockUnits = max(1, (int) ($item->options->stockUnits ?? \App\Support\OptionStockQuantity::fromName($selectedOptionName)));
                         @endphp
                         <tr class="cart-item campaign-tracking-item"
                             data-product-id="{{ $item->id }}"
@@ -72,7 +80,7 @@
                                     @endif
                                 </span>
 
-                                <small class="lk-cart-stock">Stock: {{ $item->model->isSoldOut() ? 0 : $item->model->availableStock() }} pcs</small>
+                                <small class="lk-cart-stock">Stock: {{ $item->model->isSoldOutForSize($selectedSizeId ?: null) ? 0 : $selectedSizeStock }} pcs</small>
                                 @if($item->model->colors->isNotEmpty())
                                     <div class="mt-2 campaign-color-selector">
                                         <small class="d-block mb-1 font-weight-bold">Select Color</small>
@@ -101,22 +109,22 @@
                                     <small class="text-muted">Color: {{ $selectedColorName }},</small>
                                 @endif
 
-                                @if($item->model->sizes->isNotEmpty())
+                                @if($item->model->activeSizes->isNotEmpty())
                                     <div class="mt-2 campaign-size-selector">
                                         <small class="d-block mb-1 font-weight-bold">Select Size</small>
                                         <div class="btn-group-toggle" data-toggle="buttons">
-                                            @foreach($item->model->sizes as $size)
+                                            @foreach($item->model->activeSizes as $size)
                                                 @php
-                                                    $isSelectedSize = $selectedSizeName === $size->sizeName;
+                                                    $isSelectedSize = $selectedSizeId ? $selectedSizeId === (int) $size->id : $selectedSizeName === $size->sizeName;
                                                 @endphp
                                                 <label class="btn btn-outline-secondary btn-sm mb-1 {{ $isSelectedSize ? 'active' : '' }}">
                                                     <input
                                                         type="radio"
                                                         name="campaign_size_{{ $item->rowId }}"
-                                                        value="{{ $size->sizeName }}"
+                                                        value="{{ $size->id }}"
                                                         autocomplete="off"
                                                         {{ $isSelectedSize ? 'checked' : '' }}
-                                                        onchange="updateCartOptions('{{ $item->rowId }}', @json($size->sizeName), 'sizeName')"
+                                                        onchange="updateCartOptions('{{ $item->rowId }}', @json($size->id), 'sizeId')"
                                                     >
                                                     {{ $size->sizeName }}
                                                 </label>
@@ -165,7 +173,7 @@
                                     <div class="input-group-prepend">
                                         <button class="btn btn-light btn-number" type="button" data-type="plus" data-field="quantity[{{ $item->id }}]"> + </button>
                                     </div>
-                                    <input type="text" name="quantity[{{ $item->id }}]" class="form-control input-number" placeholder="1" value="{{ $item->qty }}" min="1" max="{{ max(1, min(10, $item->model->availableStock())) }}" onchange="updateQuantity('{{ $item->rowId }}', this)">
+                                    <input type="text" name="quantity[{{ $item->id }}]" class="form-control input-number" placeholder="1" value="{{ $item->qty }}" min="1" max="{{ max(1, min(10, (int) floor($selectedSizeStock / $selectedOptionStockUnits))) }}" onchange="updateQuantity('{{ $item->rowId }}', this)">
                                     <div class="input-group-append">
                                         <button class="btn btn-light btn-number" type="button" data-type="minus" data-field="quantity[{{ $item->id }}]"> − </button>
                                     </div>

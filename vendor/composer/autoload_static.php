@@ -683,6 +683,7 @@ class ComposerStaticInit462d537cb78a8fc512aaaace883b8a0e
         'App\\Store' => __DIR__ . '/../..' . '/app/Store.php',
         'App\\Supplier' => __DIR__ . '/../..' . '/app/Supplier.php',
         'App\\Support\\CategoryMenuUrl' => __DIR__ . '/../..' . '/app/Support/CategoryMenuUrl.php',
+        'App\\Support\\OptionStockQuantity' => __DIR__ . '/../..' . '/app/Support/OptionStockQuantity.php',
         'App\\Support\\PublicMedia' => __DIR__ . '/../..' . '/app/Support/PublicMedia.php',
         'App\\User' => __DIR__ . '/../..' . '/app/User.php',
         'App\\Zone' => __DIR__ . '/../..' . '/app/Zone.php',

@@ -144,8 +144,7 @@ class ProductController extends Controller
                 })
                 ->addColumn('action', function ($product) {
                     return
-                    "<a href='".route('admin.product.option-price', $product->id)."' class='action-icon btn-edit'> <i class='fas fa-1x fa-tags'></i></a>
-                    <a href='javascript:void(0);' data-id='".$product->id."' class='action-icon btn-edit'> <i class='fas fa-1x fa-edit'></i></a>
+                    "<a href='javascript:void(0);' data-id='".$product->id."' class='action-icon btn-edit'> <i class='fas fa-1x fa-edit'></i></a>
                     <a href='javascript:void(0);' data-id='".$product->id."' class='action-icon btn-delete'> <i class='fas fa-trash-alt'></i></a>";
                 })
                 ->escapeColumns([])->make();
@@ -177,7 +176,10 @@ class ProductController extends Controller
         $product->productImage = $request->imageID;
         $result = $product->save();
         $product->categories()->sync($request->productCategory);
-        $product->sizes()->sync($request->productSize);
+        $requestedSizes = (array) $request->input('productSize', []);
+        $protectedSizes = DB::table('product_size')->where('product_id', $id)->whereNotNull('stock')->pluck('size_id')->all();
+        $historicalSizes = DB::table('order_products')->where('product_id', $id)->whereNotNull('size_id')->pluck('size_id')->all();
+        $product->sizes()->sync(array_values(array_unique(array_merge($requestedSizes, $protectedSizes, $historicalSizes))));
         $product->colors()->sync($request->productColor);
         $product->media()->sync($request->gallery);
         if ($result) {
@@ -283,9 +285,9 @@ class ProductController extends Controller
    public function size(Request $request)
     {
         if (isset($request['q'])) {
-            $sizes = Size::query()->where('sizeName', 'like', '%' . $request['q'] . '%')->get();
+            $sizes = Size::ordered()->where('sizeName', 'like', '%' . $request['q'] . '%')->get();
         } else {
-            $sizes = Size::all();
+            $sizes = Size::ordered()->get();
         }
         
         $sizeList = array();

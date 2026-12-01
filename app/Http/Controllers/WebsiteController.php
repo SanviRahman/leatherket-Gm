@@ -29,9 +29,9 @@ class WebsiteController extends Controller
     public function product($id)
     {
         
-        $product = Product::where('status','Active')->with('media','categories','stockRecord','colors','sizes','options')->where('products.id','like',$id)->first();
+        $product = Product::where('status','Active')->with('media','categories','stockRecord','colors','sizes','activeSizes','options')->where('products.id','like',$id)->first();
         if(!$product){
-            $product = Product::where('status','Active')->with('media','categories','stockRecord','colors','sizes','options')->where('products.productSlug','like',$id)->first();
+            $product = Product::where('status','Active')->with('media','categories','stockRecord','colors','sizes','activeSizes','options')->where('products.productSlug','like',$id)->first();
         }
         if (!$product) {
             abort(404);
@@ -73,7 +73,7 @@ class WebsiteController extends Controller
     
     public function campaign($slug)
     {
-        $campaign_data = Campaign::with(['products.options', 'products.colors', 'products.sizes', 'product.options', 'product.colors', 'product.sizes'])
+        $campaign_data = Campaign::with(['products.options', 'products.colors', 'products.sizes', 'products.activeSizes', 'product.options', 'product.colors', 'product.sizes', 'product.activeSizes'])
             ->where('slug', $slug)
             ->first();
 
@@ -107,7 +107,7 @@ class WebsiteController extends Controller
         $campaignProduct = $campaignProducts->values()->first();
         $selectedOption = $campaignProduct->options->first();
         $selectedColor = $campaignProduct->colors->first();
-        $selectedSize = $campaignProduct->sizes->first();
+        $selectedSize = $campaignProduct->activeSizes->first();
         $price = $campaignProduct->price();
         $optionName = null;
         $optionId = null;
@@ -143,6 +143,7 @@ class WebsiteController extends Controller
                 'colorName' => $colorName,
                 'colorId' => $colorId,
                 'sizeName' => $sizeName,
+                'sizeId' => $selectedSize->id ?? null,
                 'optionName' => $optionName,
                 'optionId' => $optionId,
                 'campaignPosition' => 1,

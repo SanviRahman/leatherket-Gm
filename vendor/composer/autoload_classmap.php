@@ -131,6 +131,7 @@ return array(
     'App\\Store' => $baseDir . '/app/Store.php',
     'App\\Supplier' => $baseDir . '/app/Supplier.php',
     'App\\Support\\CategoryMenuUrl' => $baseDir . '/app/Support/CategoryMenuUrl.php',
+    'App\\Support\\OptionStockQuantity' => $baseDir . '/app/Support/OptionStockQuantity.php',
     'App\\Support\\PublicMedia' => $baseDir . '/app/Support/PublicMedia.php',
     'App\\User' => $baseDir . '/app/User.php',
     'App\\Zone' => $baseDir . '/app/Zone.php',

@@ -20108,3 +20108,26 @@ Did you mean one of these?
 #32 D:\\leatherket-Gm\\artisan(37): Illuminate\\Foundation\\Console\\Kernel->handle(Object(Symfony\\Component\\Console\\Input\\ArgvInput), Object(Symfony\\Component\\Console\\Output\\ConsoleOutput))
 #33 {main}
 "} 
+[2026-11-27 23:51:35] local.INFO: Admin inventory adjustment {"user_id":1,"stock_id":270,"product_id":4,"old":0,"new":15,"operation":"add","purchase_old":0,"purchase_new":15} 
+[2026-11-27 23:51:46] local.INFO: Admin inventory adjustment {"user_id":1,"stock_id":268,"product_id":2,"old":0,"new":20,"operation":"add","purchase_old":0,"purchase_new":20} 
+[2026-11-27 23:51:58] local.INFO: Admin inventory adjustment {"user_id":1,"stock_id":267,"product_id":1,"old":0,"new":32,"operation":"add","purchase_old":0,"purchase_new":32} 
+[2026-11-27 23:52:09] local.INFO: Admin inventory adjustment {"user_id":1,"stock_id":1,"product_id":2,"old":-1,"new":44,"operation":"add","purchase_old":0,"purchase_new":45} 
+[2026-11-27 23:52:34] local.INFO: Admin inventory adjustment {"user_id":1,"stock_id":1,"product_id":2,"old":44,"new":45,"operation":"set","purchase_old":45,"purchase_new":45} 
+[2026-11-27 23:58:06] local.ERROR: rename(D:\leatherket-Gm\bootstrap\cache\pacA647.tmp,D:\leatherket-Gm\bootstrap\cache/packages.php): Access is denied (code: 5) {"exception":"[object] (ErrorException(code: 0): rename(D:\\leatherket-Gm\\bootstrap\\cache\\pacA647.tmp,D:\\leatherket-Gm\\bootstrap\\cache/packages.php): Access is denied (code: 5) at D:\\leatherket-Gm\\vendor\\laravel\\framework\\src\\Illuminate\\Filesystem\\Filesystem.php:159)
+[stacktrace]
+#0 [internal function]: Illuminate\\Foundation\\Bootstrap\\HandleExceptions->handleError(2, 'rename(D:\\\\leath...', 'D:\\\\leatherket-G...', 159)
+#1 D:\\leatherket-Gm\\vendor\\laravel\\framework\\src\\Illuminate\\Filesystem\\Filesystem.php(159): rename('D:\\\\leatherket-G...', 'D:\\\\leatherket-G...')
+#2 D:\\leatherket-Gm\\vendor\\laravel\\framework\\src\\Illuminate\\Foundation\\PackageManifest.php(180): Illuminate\\Filesystem\\Filesystem->replace('D:\\\\leatherket-G...', '<?php return ar...')
+#3 D:\\leatherket-Gm\\vendor\\laravel\\framework\\src\\Illuminate\\Foundation\\PackageManifest.php(130): Illuminate\\Foundation\\PackageManifest->write(Array)
+#4 D:\\leatherket-Gm\\vendor\\laravel\\framework\\src\\Illuminate\\Foundation\\PackageManifest.php(106): Illuminate\\Foundation\\PackageManifest->build()
+#5 D:\\leatherket-Gm\\vendor\\laravel\\framework\\src\\Illuminate\\Foundation\\PackageManifest.php(89): Illuminate\\Foundation\\PackageManifest->getManifest()
+#6 D:\\leatherket-Gm\\vendor\\laravel\\framework\\src\\Illuminate\\Foundation\\PackageManifest.php(78): Illuminate\\Foundation\\PackageManifest->config('aliases')
+#7 D:\\leatherket-Gm\\vendor\\laravel\\framework\\src\\Illuminate\\Foundation\\Bootstrap\\RegisterFacades.php(26): Illuminate\\Foundation\\PackageManifest->aliases()
+#8 D:\\leatherket-Gm\\vendor\\laravel\\framework\\src\\Illuminate\\Foundation\\Application.php(230): Illuminate\\Foundation\\Bootstrap\\RegisterFacades->bootstrap(Object(Illuminate\\Foundation\\Application))
+#9 D:\\leatherket-Gm\\vendor\\laravel\\framework\\src\\Illuminate\\Foundation\\Console\\Kernel.php(310): Illuminate\\Foundation\\Application->bootstrapWith(Array)
+#10 D:\\leatherket-Gm\\vendor\\laravel\\framework\\src\\Illuminate\\Foundation\\Console\\Kernel.php(127): Illuminate\\Foundation\\Console\\Kernel->bootstrap()
+#11 Command line code(1): Illuminate\\Foundation\\Console\\Kernel->handle(Object(Symfony\\Component\\Console\\Input\\ArgvInput), Object(Symfony\\Component\\Console\\Output\\ConsoleOutput))
+#12 {main}
+"} 
+[2026-11-28 00:09:33] local.INFO: Admin inventory adjustment {"user_id":1,"stock_id":270,"product_id":4,"old":15,"new":50,"operation":"set","purchase_old":15,"purchase_new":50} 
+[2026-11-28 10:23:47] local.INFO: Admin inventory adjustment {"user_id":1,"stock_id":270,"product_id":4,"old":50,"new":50,"operation":"keep","purchase_old":50,"purchase_new":50} 

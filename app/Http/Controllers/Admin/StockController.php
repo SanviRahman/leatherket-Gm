@@ -3,7 +3,9 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Option;
 use App\OrderProducts;
+use App\Product;
 use App\Purchase;
 use App\Stock;
 use Illuminate\Http\Request;
@@ -20,57 +22,109 @@ class StockController extends Controller
 
     public function show($id)
     {
-        return [
-            'data' => DB::table('stocks')
-                ->join('products', 'stocks.product_id', '=', 'products.id')
-                ->select('stocks.id', 'stocks.product_id', 'stocks.purchase', 'stocks.stock', 'products.productName', 'products.productCode')
-                ->orderByDesc('stocks.created_at')->get(),
-        ];
+        $data = DB::table('stocks')
+            ->join('products', 'stocks.product_id', '=', 'products.id')
+            ->select('stocks.id', 'stocks.product_id', 'stocks.purchase', 'stocks.stock', 'products.productName', 'products.productCode')
+            ->orderByDesc('stocks.created_at')->get();
+
+        $productIds = $data->pluck('product_id')->unique()->values();
+        $products = $productIds->isEmpty()
+            ? collect()
+            : Product::with('sizes')->whereIn('id', $productIds)->get()->keyBy('id');
+
+        $data->transform(function ($row) use ($products) {
+            $product = $products->get($row->product_id);
+            if ($product) {
+                $product->setRelation('stockRecord', (object) ['stock' => $row->stock]);
+                $row->stock = $product->availableStockTotal();
+            }
+
+            return $row;
+        });
+
+        return ['data' => $data];
     }
 
     public function edit($id)
     {
-        return response()->json(Stock::findOrFail($id));
+        $stock = Stock::findOrFail($id);
+        $product = Product::with(['sizes', 'options'])->findOrFail($stock->product_id);
+        $options = Option::where('status', 'Active')
+            ->orWhereIn('id', $product->options->pluck('id'))
+            ->orderBy('optionName')
+            ->get();
+
+        return view('admin.stock.edit', compact('stock', 'product', 'options'));
     }
 
-    /** Adjust available stock without overwriting the historical purchase total. */
     public function update(Request $request, $id)
     {
         $data = $request->validate([
-            'operation' => 'required|in:add,subtract,set',
-            'quantity' => 'required|integer|min:0|max:1000000',
+            'operation' => 'required|in:keep,add,subtract,set',
+            'quantity' => 'nullable|integer|min:0|max:100000000',
             'purchase_total' => 'required|integer|min:0|max:100000000',
+            'size_stock' => 'nullable|array',
+            'size_stock.*' => 'nullable|integer|min:0|max:100000000',
+            'proOption' => 'nullable|array',
+            'proOption.*' => 'integer|exists:options,id',
+            'optionPrices' => 'nullable|array',
+            'optionPrices.*' => 'nullable|numeric|min:0',
         ]);
+
         try {
             DB::transaction(function () use ($id, $data) {
                 $stock = Stock::whereKey($id)->lockForUpdate()->firstOrFail();
+                $product = Product::findOrFail($stock->product_id);
                 $old = (int) $stock->stock;
                 $oldPurchase = (int) $stock->purchase;
-                $newPurchase = (int) $data['purchase_total'];
-                $amount = (int) $data['quantity'];
-                $new = $data['operation'] === 'add' ? $old + $amount
-                    : ($data['operation'] === 'subtract' ? $old - $amount : $amount);
+                $new = $old;
+                $amount = (int) ($data['quantity'] ?? 0);
+
+                if ($data['operation'] === 'add') {
+                    $new = $old + $amount;
+                } elseif ($data['operation'] === 'subtract') {
+                    $new = $old - $amount;
+                } elseif ($data['operation'] === 'set') {
+                    $new = $amount;
+                }
+
                 if ($new < 0 || $new > 100000000) {
                     throw new RuntimeException('Available Stock must remain between 0 and 100,000,000.');
                 }
+
                 $stock->stock = $new;
-                // Manual total correction; original purchase invoices are not changed.
-                $stock->purchase = $newPurchase;
+                $stock->purchase = (int) $data['purchase_total'];
                 $stock->save();
+
+                foreach ($data['size_stock'] ?? [] as $sizeId => $quantity) {
+                    DB::table('product_size')
+                        ->where('product_id', $product->id)
+                        ->where('size_id', $sizeId)
+                        ->update(['stock' => $quantity === null ? null : (int) $quantity, 'updated_at' => now()]);
+                }
+
+                $optionSync = [];
+                foreach ($data['proOption'] ?? [] as $optionId) {
+                    $optionSync[(int) $optionId] = [
+                        'price' => (float) ($data['optionPrices'][$optionId] ?? 0),
+                    ];
+                }
+                $product->options()->sync($optionSync);
+
                 Log::info('Admin inventory adjustment', [
                     'user_id' => auth()->id(), 'stock_id' => $stock->id,
                     'product_id' => $stock->product_id, 'old' => $old, 'new' => $new,
                     'operation' => $data['operation'],
-                    'purchase_old' => $oldPurchase, 'purchase_new' => $newPurchase,
+                    'purchase_old' => $oldPurchase, 'purchase_new' => (int) $data['purchase_total'],
                 ]);
             }, 3);
-            return redirect()->route('admin.stock.index')->with('success', 'Stock totals updated.');
+
+            return redirect()->route('admin.stock.edit', $id)->with('success', 'Stock and product variations updated.');
         } catch (RuntimeException $e) {
-            return redirect()->route('admin.stock.index')->with('error', $e->getMessage());
+            return redirect()->route('admin.stock.edit', $id)->with('error', $e->getMessage());
         }
     }
 
-    /** Destructive delete prohibited for product rows with history or remaining quantity. */
     public function destroy($id)
     {
         try {
@@ -78,7 +132,8 @@ class StockController extends Controller
                 $stock = Stock::whereKey($id)->lockForUpdate()->firstOrFail();
                 if ((int) $stock->stock !== 0 || (int) $stock->purchase !== 0
                     || Purchase::where('product_id', $stock->product_id)->exists()
-                    || OrderProducts::where('product_id', $stock->product_id)->exists()) {
+                    || OrderProducts::where('product_id', $stock->product_id)->exists()
+                    || DB::table('product_size')->where('product_id', $stock->product_id)->whereNotNull('stock')->exists()) {
                     throw new RuntimeException('Cannot delete stock with available quantity or purchase/order history. Use Edit to adjust stock.');
                 }
                 Log::warning('Admin deleted empty inventory row', [

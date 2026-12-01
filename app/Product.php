@@ -22,7 +22,12 @@ class Product extends Model
     // Many-to-Many relationship with Size
     public function sizes()
     {
-        return $this->belongsToMany('App\Size')->withTimestamps();
+        return $this->belongsToMany('App\Size')->withPivot('stock')->withTimestamps()->ordered();
+    }
+
+    public function activeSizes()
+    {
+        return $this->sizes()->where('sizes.status', 'Active');
     }
     public function options()
     {
@@ -57,9 +62,59 @@ class Product extends Model
         return max(0, (int) optional($this->stockRecord)->stock);
     }
 
+    public function sizeIdForName($sizeName)
+    {
+        if (!$sizeName) {
+            return null;
+        }
+        $size = $this->sizes->firstWhere('sizeName', $sizeName);
+        return $size ? (int) $size->id : null;
+    }
+
+    public function availableStockForSize($sizeId = null)
+    {
+        if ($sizeId) {
+            $size = $this->sizes->firstWhere('id', (int) $sizeId);
+            if ($size && $size->pivot->stock !== null) {
+                return max(0, (int) $size->pivot->stock);
+            }
+        }
+
+        return $this->availableStock();
+    }
+
+    public function isSoldOutForSize($sizeId = null)
+    {
+        return (int) $this->isStockOut === 1 || $this->availableStockForSize($sizeId) <= 0;
+    }
+
+    public function availableStockTotal()
+    {
+        $sizes = $this->sizes;
+        if ($sizes->isEmpty()) {
+            return $this->availableStock();
+        }
+
+        $activeSizes = $sizes->where('status', 'Active');
+        if ($activeSizes->isEmpty()) {
+            return 0;
+        }
+
+        $sizeStock = (int) $activeSizes->filter(function ($size) {
+            return $size->pivot->stock !== null;
+        })->sum(function ($size) {
+            return (int) $size->pivot->stock;
+        });
+        $hasSharedStock = $activeSizes->contains(function ($size) {
+            return $size->pivot->stock === null;
+        });
+
+        return $sizeStock + ($hasSharedStock ? $this->availableStock() : 0);
+    }
+
     public function isSoldOut()
     {
-        return (int) $this->isStockOut === 1 || $this->availableStock() <= 0;
+        return (int) $this->isStockOut === 1 || $this->availableStockTotal() <= 0;
     }
 
     /** Discount badge percentage, only for a genuine lower sale price. */

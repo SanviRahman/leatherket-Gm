@@ -216,7 +216,7 @@ Route::group(['as' => 'admin.', 'prefix' => 'admin', 'namespace' => 'Admin', 'mi
     Route::resource('option', 'OptionController'); // Standard resource routes
     
     // Size
-    Route::post('size/status', 'SizeController@status'); // Custom route to change status
+    Route::post('size/status', 'SizeController@status')->name('size.status'); // Custom route to change status
     Route::get('size/get', 'SizeController@get'); // Custom route to retrieve sizes
     Route::get('size/delete', 'SizeController@delete')->name('size.delete'); // Custom delete route
     Route::resource('size', 'SizeController'); // Standard resource routes
