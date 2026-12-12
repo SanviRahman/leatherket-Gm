@@ -113,6 +113,8 @@
                             <tr>
                                 <th>Code</th>
                                 <th>Product Name</th>
+                                <th>Color</th>
+                                <th>Size</th>
                                 <th>Quantity</th>
                                 <th>Price</th>
                                 <th></th>
@@ -122,7 +124,7 @@
                             </tbody>
                             <tfoot>
                             <tr>
-                                <td colspan="5">
+                                <td colspan="7">
                                     <select id="productID" style="width: 100%;">
                                         <option value="">Select Product</option>
                                     </select>
@@ -232,6 +234,8 @@
                     obj.productID = currentRow.find(".productID").val();
                     obj.productCode = currentRow.find(".productCode").text();
                     obj.productName = currentRow.find(".productName").text();
+                    obj.colorName = currentRow.find(".productColor").val() || null;
+                    obj.sizeName = currentRow.find(".productSize").val() || null;
                     obj.productQuantity = currentRow.find(".productQuantity").val();
                     obj.productPrice = currentRow.find(".productPrice").text();
                     product.push(obj);
@@ -373,16 +377,38 @@
                     }
                 }
             }).trigger("change").on("select2:select", function (e) {
-                $("#productTable tbody").append(
-                    "<tr>" +
-                    '<td  style="display: none"><input type="text" class="productID" style="width:80px;" value="' + e.params.data.id + '"></td>' +
-                    '<td><span class="productCode">' + e.params.data.productCode + '</span></td>' +
-                    '<td><span class="productName">' + e.params.data.text + '</span></td>' +
-                    '<td><input type="number" class="productQuantity form-control" style="width:80px;" value="1"></td>' +
-                    '<td><span class="productPrice">' + e.params.data.productPrice + '</span></td>' +
-                    '<td><button class="btn btn-sm btn-danger delete-btn"><i class="fa fa-trash"></i></button></td>\n' +
-                    "</tr>"
-                );
+                var $row = $('<tr>');
+                $('<td>').hide().append($('<input>', {type: 'hidden', class: 'productID', value: e.params.data.id})).appendTo($row);
+                $('<td>').append($('<span>', {class: 'productCode'}).text(e.params.data.productCode)).appendTo($row);
+                $('<td>').append($('<span>', {class: 'productName'}).text(e.params.data.text)).appendTo($row);
+
+                var $colorCell = $('<td>');
+                if (e.params.data.colors && e.params.data.colors.length) {
+                    var $color = $('<select>', {class: 'productColor form-control form-control-sm'});
+                    e.params.data.colors.forEach(function (color, index) {
+                        $color.append(new Option(color.name, color.name, index === 0, index === 0));
+                    });
+                    $colorCell.append($color);
+                } else {
+                    $colorCell.text('-');
+                }
+                $row.append($colorCell);
+
+                var $sizeCell = $('<td>');
+                if (e.params.data.sizes && e.params.data.sizes.length) {
+                    var $size = $('<select>', {class: 'productSize form-control form-control-sm'});
+                    e.params.data.sizes.forEach(function (size, index) {
+                        $size.append(new Option(size.name, size.name, index === 0, index === 0));
+                    });
+                    $sizeCell.append($size);
+                } else {
+                    $sizeCell.text('-');
+                }
+                $row.append($sizeCell);
+                $row.append($('<td>').append($('<input>', {type: 'number', class: 'productQuantity form-control', style: 'width:80px;', value: 1})));
+                $row.append($('<td>').append($('<span>', {class: 'productPrice'}).text(e.params.data.productPrice)));
+                $row.append($('<td>').append($('<button>', {class: 'btn btn-sm btn-danger delete-btn', html: '<i class="fa fa-trash"></i>'})));
+                $('#productTable tbody').append($row);
                 calculation();
             });
 

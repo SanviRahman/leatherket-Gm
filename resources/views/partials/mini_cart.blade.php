@@ -34,7 +34,11 @@
                                     
                                     <span class="dc-quantity">Quantity: {{ $item->qty }}</span>
                                     @if($item->model)
-                                        <small class="lk-cart-stock">Stock: {{ $item->model->isSoldOutForSize($item->options->sizeId ?? $item->model->sizeIdForName($item->options->sizeName ?? null)) ? 0 : $item->model->availableStockForSize($item->options->sizeId ?? $item->model->sizeIdForName($item->options->sizeName ?? null)) }} pcs</small>
+                                        @php
+                                            $cartColorId = $item->options->colorId ?? $item->model->colorIdForName($item->options->colorName ?? null);
+                                            $cartSizeId = $item->options->sizeId ?? $item->model->sizeIdForName($item->options->sizeName ?? null);
+                                        @endphp
+                                        <small class="lk-cart-stock">Stock: {{ $item->model->isSoldOutForVariant($cartColorId, $cartSizeId) ? 0 : $item->model->availableStockForVariant($cartColorId, $cartSizeId) }} pcs</small>
                                     @endif
                                     <span class="dc-price">TK {{ $item->price }}</span>
                                 </div>

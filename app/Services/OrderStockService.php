@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Order;
 use App\OrderProducts;
+use App\ProductVariant;
 use App\Stock;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -17,46 +18,42 @@ class OrderStockService
             return;
         }
 
-        $requirements = $this->requirements($lockedOrder, 'current', true);
+        $requirements = $this->requirements($lockedOrder, true);
         if (empty($requirements['buckets'])) {
             throw new RuntimeException('Cannot reserve stock for an empty order.');
         }
 
-        $productIds = [];
+        $stocks = $this->lockedStocks($requirements['buckets']);
         foreach ($requirements['buckets'] as $bucket) {
-            if ($bucket['type'] === 'product') {
-                $productIds[] = $bucket['product_id'];
+            if ($bucket['type'] === 'variant') {
+                $variant = $requirements['variants']->get($bucket['variant_id']);
+                if (!$variant || $variant->stock === null || (int) $variant->stock < $bucket['quantity']) {
+                    throw new RuntimeException($this->stockError($bucket, $variant ? (int) $variant->stock : 0));
+                }
+                DB::table('product_variants')->where('id', $variant->id)->decrement('stock', $bucket['quantity']);
+                continue;
             }
-        }
 
-        $stocks = $productIds
-            ? Stock::whereIn('product_id', array_unique($productIds))->orderBy('product_id')->lockForUpdate()->get()->keyBy('product_id')
-            : collect();
-
-        foreach ($requirements['buckets'] as $bucket) {
             if ($bucket['type'] === 'size') {
                 $pivot = $requirements['pivots'][$bucket['product_id'] . ':' . $bucket['size_id']] ?? null;
-                if (!$pivot || (int) $pivot->stock < $bucket['quantity']) {
-                    $available = $pivot ? (int) $pivot->stock : 0;
-                    throw new RuntimeException($this->stockError($bucket, $available));
+                if (!$pivot || $pivot->stock === null || (int) $pivot->stock < $bucket['quantity']) {
+                    throw new RuntimeException($this->stockError($bucket, $pivot ? (int) $pivot->stock : 0));
                 }
-                DB::table('product_size')->where('product_id', $bucket['product_id'])->where('size_id', $bucket['size_id'])->update([
-                    'stock' => (int) $pivot->stock - $bucket['quantity'],
-                    'updated_at' => now(),
-                ]);
-            } else {
-                $stock = $stocks->get($bucket['product_id']);
-                if (!$stock || (int) $stock->stock < $bucket['quantity']) {
-                    $available = $stock ? (int) $stock->stock : 0;
-                    throw new RuntimeException($this->stockError($bucket, $available));
-                }
-                $stock->stock = (int) $stock->stock - $bucket['quantity'];
-                $stock->save();
+                DB::table('product_size')->where('product_id', $bucket['product_id'])
+                    ->where('size_id', $bucket['size_id'])->decrement('stock', $bucket['quantity']);
+                continue;
             }
+
+            $stock = $stocks->get($bucket['product_id']);
+            if (!$stock || (int) $stock->stock < $bucket['quantity']) {
+                throw new RuntimeException($this->stockError($bucket, $stock ? (int) $stock->stock : 0));
+            }
+            DB::table('stocks')->where('product_id', $bucket['product_id'])->decrement('stock', $bucket['quantity']);
         }
 
         foreach ($requirements['assignments'] as $assignment) {
             $assignment['item']->size_id = $assignment['size_id'];
+            $assignment['item']->variant_id = $assignment['variant_id'];
             $assignment['item']->size_stock_deducted = $assignment['uses_size_stock'];
             $assignment['item']->save();
         }
@@ -73,36 +70,34 @@ class OrderStockService
             return;
         }
 
-        $requirements = $this->requirements($lockedOrder, 'recorded', true);
-        $productIds = [];
+        $requirements = $this->requirements($lockedOrder, true);
+        $stocks = $this->lockedStocks($requirements['buckets']);
+
         foreach ($requirements['buckets'] as $bucket) {
-            if ($bucket['type'] === 'product') {
-                $productIds[] = $bucket['product_id'];
+            if ($bucket['type'] === 'variant') {
+                $variant = $requirements['variants']->get($bucket['variant_id']);
+                if (!$variant || $variant->stock === null) {
+                    throw new RuntimeException('Missing variant inventory for variant ID ' . $bucket['variant_id'] . '.');
+                }
+                DB::table('product_variants')->where('id', $variant->id)->increment('stock', $bucket['quantity']);
+                continue;
             }
-        }
 
-        $stocks = $productIds
-            ? Stock::whereIn('product_id', array_unique($productIds))->orderBy('product_id')->lockForUpdate()->get()->keyBy('product_id')
-            : collect();
-
-        foreach ($requirements['buckets'] as $bucket) {
             if ($bucket['type'] === 'size') {
                 $pivot = $requirements['pivots'][$bucket['product_id'] . ':' . $bucket['size_id']] ?? null;
-                if (!$pivot) {
+                if (!$pivot || $pivot->stock === null) {
                     throw new RuntimeException('Missing size inventory for product ID ' . $bucket['product_id'] . ', size ID ' . $bucket['size_id'] . '.');
                 }
-                DB::table('product_size')->where('product_id', $bucket['product_id'])->where('size_id', $bucket['size_id'])->update([
-                    'stock' => max(0, (int) $pivot->stock) + $bucket['quantity'],
-                    'updated_at' => now(),
-                ]);
-            } else {
-                $stock = $stocks->get($bucket['product_id']);
-                if (!$stock) {
-                    throw new RuntimeException('Missing inventory row for product ID ' . $bucket['product_id'] . '.');
-                }
-                $stock->stock = (int) $stock->stock + $bucket['quantity'];
-                $stock->save();
+                DB::table('product_size')->where('product_id', $bucket['product_id'])
+                    ->where('size_id', $bucket['size_id'])->increment('stock', $bucket['quantity']);
+                continue;
             }
+
+            $stock = $stocks->get($bucket['product_id']);
+            if (!$stock) {
+                throw new RuntimeException('Missing inventory row for product ID ' . $bucket['product_id'] . '.');
+            }
+            DB::table('stocks')->where('product_id', $bucket['product_id'])->increment('stock', $bucket['quantity']);
         }
 
         $lockedOrder->stock_deducted = false;
@@ -117,25 +112,19 @@ class OrderStockService
             return [];
         }
 
-        $requirements = $this->requirements($current, 'current', false);
+        $requirements = $this->requirements($current, false);
         if (empty($requirements['buckets'])) {
             throw new RuntimeException('Cannot send an empty order to courier.');
         }
 
-        $productIds = [];
-        foreach ($requirements['buckets'] as $bucket) {
-            if ($bucket['type'] === 'product') {
-                $productIds[] = $bucket['product_id'];
-            }
-        }
-        $stocks = $productIds
-            ? Stock::whereIn('product_id', array_unique($productIds))->get()->keyBy('product_id')
-            : collect();
-
+        $stocks = $this->lockedStocks($requirements['buckets'], false);
         foreach ($requirements['buckets'] as $key => $bucket) {
-            if ($bucket['type'] === 'size') {
+            if ($bucket['type'] === 'variant') {
+                $variant = $requirements['variants']->get($bucket['variant_id']);
+                $available = $variant && $variant->stock !== null ? (int) $variant->stock : 0;
+            } elseif ($bucket['type'] === 'size') {
                 $pivot = $requirements['pivots'][$bucket['product_id'] . ':' . $bucket['size_id']] ?? null;
-                $available = $pivot ? (int) $pivot->stock : 0;
+                $available = $pivot && $pivot->stock !== null ? (int) $pivot->stock : 0;
             } else {
                 $stock = $stocks->get($bucket['product_id']);
                 $available = $stock ? (int) $stock->stock : 0;
@@ -212,16 +201,22 @@ class OrderStockService
         }
     }
 
-    private function requirements(Order $order, string $source, bool $lock): array
+    private function requirements(Order $order, bool $lock): array
     {
         $items = OrderProducts::where('order_id', $order->id)
             ->orderBy('product_id')->orderBy('size_id')->orderBy('id')->get();
 
         $resolvedSizes = [];
         $productIds = [];
+        $variantIds = [];
         foreach ($items as $item) {
+            if ($item->variant_id) {
+                $variantIds[] = (int) $item->variant_id;
+                $resolvedSizes[$item->id] = $item->size_id ? (int) $item->size_id : null;
+                continue;
+            }
+
             $productId = (int) $item->product_id;
-            $productIds[] = $productId;
             $sizeId = (int) $item->size_id;
             if (!$sizeId && !empty($item->sizeName)) {
                 $sizeId = (int) DB::table('product_size')
@@ -231,18 +226,15 @@ class OrderStockService
                     ->value('sizes.id');
             }
             $resolvedSizes[$item->id] = $sizeId ?: null;
-            if ($sizeId && ($source === 'current' || (bool) $item->size_stock_deducted)) {
-                $productIds[] = $productId;
-            }
+            $productIds[] = $productId;
         }
 
         $productIds = array_values(array_unique($productIds));
+        $sizeIds = array_values(array_unique(array_filter($resolvedSizes)));
         $pivotRows = collect();
-        if ($source === 'current' || $items->contains(function ($item) {
-            return (bool) $item->size_stock_deducted;
-        })) {
+        if ($productIds && $sizeIds) {
             $pivotQuery = DB::table('product_size')->whereIn('product_id', $productIds)
-                ->orderBy('product_id')->orderBy('size_id');
+                ->whereIn('size_id', $sizeIds)->orderBy('product_id')->orderBy('size_id');
             if ($lock) {
                 $pivotQuery->lockForUpdate();
             }
@@ -251,15 +243,28 @@ class OrderStockService
             });
         }
 
+        $variantQuery = ProductVariant::with(['color', 'size'])->whereIn('id', array_values(array_unique($variantIds)))->orderBy('id');
+        if ($lock && $variantIds) {
+            $variantQuery->lockForUpdate();
+        }
+        $variants = $variantIds ? $variantQuery->get()->keyBy('id') : collect();
+
         $buckets = [];
         $assignments = [];
         foreach ($items as $item) {
             $productId = (int) $item->product_id;
-            $sizeId = $resolvedSizes[$item->id];
-            $pivot = $sizeId ? $pivotRows->get($productId . ':' . $sizeId) : null;
-            $usesSizeStock = (bool) $item->size_stock_deducted;
+            $sizeId = $resolvedSizes[$item->id] ?? null;
+            $variant = $item->variant_id ? $variants->get((int) $item->variant_id) : null;
+            if ($item->variant_id && (!$variant || (int) $variant->product_id !== $productId)) {
+                throw new RuntimeException('A selected product variant is no longer available.');
+            }
+            if ($variant && !$sizeId && $variant->size_id) {
+                $sizeId = (int) $variant->size_id;
+            }
 
-            if ($usesSizeStock && !$pivot) {
+            $usesSizeStock = !$variant && (bool) $item->size_stock_deducted;
+            $pivot = $sizeId ? $pivotRows->get($productId . ':' . $sizeId) : null;
+            if ($usesSizeStock && (!$pivot || $pivot->stock === null)) {
                 throw new RuntimeException('Missing size inventory for product ID ' . $productId . ', size ID ' . $sizeId . '.');
             }
 
@@ -268,13 +273,37 @@ class OrderStockService
                 throw new RuntimeException('Invalid ordered quantity for product ID ' . $productId . '.');
             }
 
-            $key = $usesSizeStock ? 'size:' . $productId . ':' . $sizeId : 'product:' . $productId;
+            if ($variant) {
+                $key = 'variant:' . $variant->id;
+                $type = 'variant';
+                $bucketSizeId = $variant->size_id ? (int) $variant->size_id : null;
+                $sizeName = optional($variant->size)->sizeName ?: $item->sizeName;
+                $colorName = optional($variant->color)->colorName ?: $item->colorName;
+                $variantId = (int) $variant->id;
+            } elseif ($usesSizeStock) {
+                $key = 'size:' . $productId . ':' . $sizeId;
+                $type = 'size';
+                $bucketSizeId = $sizeId;
+                $sizeName = $item->sizeName;
+                $colorName = $item->colorName;
+                $variantId = null;
+            } else {
+                $key = 'product:' . $productId;
+                $type = 'product';
+                $bucketSizeId = null;
+                $sizeName = $item->sizeName;
+                $colorName = $item->colorName;
+                $variantId = null;
+            }
+
             if (!isset($buckets[$key])) {
                 $buckets[$key] = [
-                    'type' => $usesSizeStock ? 'size' : 'product',
+                    'type' => $type,
                     'product_id' => $productId,
-                    'size_id' => $usesSizeStock ? $sizeId : null,
-                    'size_name' => $item->sizeName,
+                    'variant_id' => $variantId,
+                    'size_id' => $bucketSizeId,
+                    'size_name' => $sizeName,
+                    'color_name' => $colorName,
                     'quantity' => 0,
                 ];
             }
@@ -282,6 +311,7 @@ class OrderStockService
             $assignments[$item->id] = [
                 'item' => $item,
                 'size_id' => $sizeId,
+                'variant_id' => $variantId,
                 'uses_size_stock' => (bool) $usesSizeStock,
             ];
         }
@@ -291,14 +321,41 @@ class OrderStockService
             'buckets' => $buckets,
             'assignments' => $assignments,
             'pivots' => $pivotRows->all(),
+            'variants' => $variants,
         ];
+    }
+
+    private function lockedStocks(array $buckets, bool $lock = true)
+    {
+        $productIds = [];
+        foreach ($buckets as $bucket) {
+            if ($bucket['type'] === 'product') {
+                $productIds[] = $bucket['product_id'];
+            }
+        }
+
+        if (!$productIds) {
+            return collect();
+        }
+
+        $query = Stock::whereIn('product_id', array_values(array_unique($productIds)))->orderBy('product_id');
+        if ($lock) {
+            $query->lockForUpdate();
+        }
+
+        return $query->get()->keyBy('product_id');
     }
 
     private function stockError(array $bucket, int $available, ?int $requested = null): string
     {
         $requested = $requested ?? $bucket['quantity'];
         $label = 'product ID ' . $bucket['product_id'];
-        if ($bucket['type'] === 'size') {
+        if ($bucket['type'] === 'variant') {
+            $label .= ', color ' . ($bucket['color_name'] ?: 'unknown');
+            if (!empty($bucket['size_name'])) {
+                $label .= ', size ' . $bucket['size_name'];
+            }
+        } elseif ($bucket['type'] === 'size') {
             $label .= ', size ' . ($bucket['size_name'] ?: 'ID ' . $bucket['size_id']);
         }
 

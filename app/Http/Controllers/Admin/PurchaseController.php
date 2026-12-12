@@ -4,193 +4,180 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Product;
+use App\ProductVariant;
 use App\Purchase;
-use App\Stock;
+use App\Services\PurchaseInventoryService;
 use App\Supplier;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 class PurchaseController extends Controller
 {
-
     public function index()
     {
-        $product = Product::all()->count();
-        if ($product>0){
+        if (Product::exists()) {
             return view('admin.purchase.index');
-
-        }else{
-            return redirect('admin/product');
-
         }
+
+        return redirect()->route('admin.product.index');
     }
 
     public function store(Request $request)
     {
-        $this->validate($request, [
-            'date' => 'required',
+        $data = $request->validate([
+            'date' => 'required|date',
             'invoiceID' => 'required',
-            'productID' => 'required',
-            'supplierID' => 'required',
-            'quantity' => 'required'
+            'productID' => 'required|exists:products,id',
+            'supplierID' => 'required|exists:suppliers,id',
+            'stockSource' => 'required|in:product,size,variant',
+            'stockItemID' => 'nullable|integer',
+            'quantity' => 'required|integer|min:1',
         ]);
-        $purchase = new Purchase();
-        $purchase->date = $request['date'];
-        $purchase->invoiceID = $request['invoiceID'];
-        $purchase->product_id = $request['productID'];
-        $purchase->supplier_id = $request['supplierID'];
-        $purchase->quantity = $request['quantity'];
-        $result = $purchase->save();
-        if ($result) {
-            $stock =  Stock::query()->where('product_id','=',$request['productID'])->first();
-            if($stock){
-                $stock->purchase = $stock->purchase + $request['quantity'];
-                $stock->stock = $stock->stock + $request['quantity'];
-                $stock->save();
-            }else{
-                $latestStock = new Stock();
-                $latestStock->product_id = $request['productID'];
-                $latestStock->purchase = $request['quantity'];
-                $latestStock->stock = $request['quantity'];
-                $latestStock->save();
-            }
-            $response['status'] = 'success';
-            $response['message'] = 'Successfully Add Purchase';
 
-        } else {
-            $response['status'] = 'failed';
-            $response['message'] = 'Unsuccessful to Add Purchase';
-        }
-        return json_encode($response);
+        $purchase = new Purchase();
+        $purchase->date = $data['date'];
+        $purchase->invoiceID = $data['invoiceID'];
+        $purchase->supplier_id = $data['supplierID'];
+        $result = app(PurchaseInventoryService::class)->create(
+            $purchase,
+            (int) $data['productID'],
+            $data['stockSource'],
+            isset($data['stockItemID']) ? (int) $data['stockItemID'] : null,
+            (int) $data['quantity']
+        );
+
+        return response()->json([
+            'status' => $result ? 'success' : 'failed',
+            'message' => $result ? 'Successfully Add Purchase' : 'The selected stock item is unavailable.',
+        ]);
     }
 
     public function show($id)
     {
-        $purchase['data'] = DB::table('purchases')
-            ->select( 'purchases.*','suppliers.supplierName','products.productName')
+        return ['data' => DB::table('purchases')
+            ->select(
+                'purchases.*',
+                'suppliers.supplierName',
+                'products.productName',
+                DB::raw("CASE WHEN purchases.stock_source = 'variant' THEN CONCAT_WS(' / ', colors.colorName, sizes.sizeName) WHEN purchases.stock_source = 'size' THEN purchase_sizes.sizeName ELSE 'Shared Stock' END AS variantName")
+            )
             ->join('suppliers', 'purchases.supplier_id', '=', 'suppliers.id')
             ->join('products', 'purchases.product_id', '=', 'products.id')
-            ->latest('purchases.created_at')->get();;
-        return $purchase;
+            ->leftJoin('product_variants', 'purchases.variant_id', '=', 'product_variants.id')
+            ->leftJoin('colors', 'product_variants.color_id', '=', 'colors.id')
+            ->leftJoin('sizes', 'product_variants.size_id', '=', 'sizes.id')
+            ->leftJoin('sizes as purchase_sizes', 'purchases.size_id', '=', 'purchase_sizes.id')
+            ->latest('purchases.created_at')->get()];
     }
 
-    /**
-     * Show the form for editing the specified resource.
-     *
-     * @param  int  $id
-     * @return false|string
-     */
     public function edit($id)
     {
         $purchase = DB::table('purchases')
-            ->select( 'purchases.*','suppliers.supplierName','products.productName')
+            ->select(
+                'purchases.*',
+                'suppliers.supplierName',
+                'products.productName',
+                DB::raw("CASE WHEN purchases.stock_source = 'variant' THEN purchases.variant_id WHEN purchases.stock_source = 'size' THEN purchases.size_id ELSE NULL END AS stockItemID")
+            )
             ->join('suppliers', 'purchases.supplier_id', '=', 'suppliers.id')
             ->join('products', 'purchases.product_id', '=', 'products.id')
-            ->where('purchases.id','=',$id)->first();
-        return json_encode($purchase);
+            ->where('purchases.id', $id)->first();
+
+        return response()->json($purchase);
     }
 
-    /**
-     * Update the specified resource in storage.
-     *
-     * @param  \Illuminate\Http\Request  $request
-     * @param  int  $id
-     * @return false|string
-     */
     public function update(Request $request, $id)
     {
-        $this->validate($request, [
-            'date' => 'required',
+        $data = $request->validate([
+            'date' => 'required|date',
             'invoiceID' => 'required',
-            'productID' => 'required',
-            'supplierID' => 'required',
-            'quantity' => 'required'
+            'productID' => 'required|exists:products,id',
+            'supplierID' => 'required|exists:suppliers,id',
+            'stockSource' => 'required|in:product,size,variant',
+            'stockItemID' => 'nullable|integer',
+            'quantity' => 'required|integer|min:1',
         ]);
 
-        $purchase = Purchase::find($id);
-        $purchase->date = $request['date'];
-        $purchase->invoiceID = $request['invoiceID'];
-        $purchase->product_id = $request['productID'];
-        $purchase->supplier_id = $request['supplierID'];
-        $purchase->quantity = $request['quantity'];
-        $result = $purchase->save();
-        if ($result) {
-            $stock =  Stock::query()->where('product_id','=',$request['productID'])->first();
-            if($stock){
-                $stock->purchase = $stock->purchase - $request['oldQuantity'] + $request['quantity'];
-                $stock->stock = $stock->stock  - $request['oldQuantity'] + $request['quantity'];
-                $stock->save();
-            }else{
-                $latestStock = new Stock();
-                $latestStock->product_id = $request['productID'];
-                $latestStock->purchase = $request['quantity'];
-                $latestStock->stock = $request['quantity'];
-                $latestStock->save();
-            }
-            $response['status'] = 'success';
-            $response['message'] = 'Successfully Update Purchase';
-
-        } else {
-            $response['status'] = 'failed';
-            $response['message'] = 'Unsuccessful to Update Purchase';
-        }
-        return json_encode($response);
+        $purchase = Purchase::findOrFail($id);
+        $purchase->date = $data['date'];
+        $purchase->invoiceID = $data['invoiceID'];
+        $purchase->supplier_id = $data['supplierID'];
+        $result = app(PurchaseInventoryService::class)->update(
+            $purchase,
+            (int) $data['productID'],
+            $data['stockSource'],
+            isset($data['stockItemID']) ? (int) $data['stockItemID'] : null,
+            (int) $data['quantity']
+        );
+        return response()->json([
+            'status' => $result ? 'success' : 'failed',
+            'message' => $result ? 'Successfully Update Purchase' : 'The previous stock quantity is no longer available or the selected stock item is invalid.',
+        ]);
     }
 
-    /**
-     * Remove the specified resource from storage.
-     *
-     * @param  int  $id
-     * @return false|string
-     */
     public function destroy($id)
     {
-        $purchase = Purchase::find($id);
-        $result = Purchase::find($id)->delete();
-        if($result){
-            $stock =  Stock::query()->where('product_id','=',$purchase->product_id)->first();
-            if($stock){
-                $stock->purchase = $stock->purchase - $purchase->quantity;
-                $stock->save();
-            }
-             $response['status'] = 'success';
-            $response['message'] = 'Successfully Delete Purchase';
-        }else{
-            $response['status'] = 'failed';
-            $response['message'] = 'Unsuccessful to Delete Purchase';
-        }
-        return json_encode($response);
+        $result = app(PurchaseInventoryService::class)->delete(Purchase::findOrFail($id));
+
+        return response()->json([
+            'status' => $result ? 'success' : 'failed',
+            'message' => $result ? 'Successfully Delete Purchase' : 'This purchase quantity is no longer available in its stock source.',
+        ]);
     }
+
     public function supplier(Request $request)
     {
-        if(isset($request['q'])){
-            $suppliers = Supplier::query()->where('supplierName','like','%'.$request['q'].'%')->get();
-        }else{
-            $suppliers = Supplier::all();
-        }
-        $supplier = array();
-        foreach ($suppliers as $item) {
-            $supplier[] = array(
-                "id" => $item['id'],
-                "text" => $item['supplierName']
-            );
-        }
-        return json_encode($supplier);
+        $suppliers = $request->filled('q')
+            ? Supplier::where('supplierName', 'like', '%' . $request->q . '%')->get()
+            : Supplier::all();
+
+        return response()->json($suppliers->map(function ($supplier) {
+            return ['id' => $supplier->id, 'text' => $supplier->supplierName];
+        })->values());
     }
+
     public function product(Request $request)
     {
-        if(isset($request['q'])){
-            $products = Product::query()->where('productName','like','%'.$request['q'].'%')->get();
-        }else{
-            $products = Product::all();
+        $products = $request->filled('q')
+            ? Product::where('productName', 'like', '%' . $request->q . '%')->get()
+            : Product::all();
+
+        return response()->json($products->map(function ($product) {
+            return ['id' => $product->id, 'text' => $product->productName];
+        })->values());
+    }
+
+    public function variants(Request $request)
+    {
+        $product = Product::with(['colors', 'sizes'])->findOrFail($request->input('product_id'));
+        $items = collect();
+
+        if ($product->colors->isNotEmpty()) {
+            $items = ProductVariant::with(['color', 'size'])->where('product_id', $product->id)
+                ->whereIn('color_id', $product->colors->pluck('id'))->orderBy('id')->get()->map(function ($variant) {
+                    return ['id' => $variant->id, 'text' => $variant->label(), 'source' => 'variant'];
+                });
         }
-        $product = array();
-        foreach ($products as $item) {
-            $product[] = array(
-                "id" => $item['id'],
-                "text" => $item['productName']
-            );
+
+        if ($product->sizes->isNotEmpty()) {
+            $sizeItems = $product->sizes->map(function ($size) use ($product) {
+                return [
+                    'id' => $size->id,
+                    'text' => $product->colors->isNotEmpty() ? 'Size fallback: ' . $size->sizeName : $size->sizeName,
+                    'source' => 'size',
+                ];
+            });
+            $items = $items->merge($sizeItems);
         }
-        return json_encode($product);
+
+        $label = $product->colors->isNotEmpty() && $product->sizes->isNotEmpty()
+            ? 'Select Color / Size Stock'
+            : ($product->colors->isNotEmpty() ? 'Select Color Stock' : 'Select Size Stock');
+
+        return response()->json([
+            'source' => $items->isEmpty() ? 'product' : 'mixed',
+            'label' => $label,
+            'data' => $items->values(),
+        ]);
     }
 }

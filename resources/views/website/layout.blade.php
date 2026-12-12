@@ -432,15 +432,17 @@
             showFrontendAlert(data.status, data.message);
             updateNavCart();
             if (data.status === 'success' && $('#lk-detail-cart-count').length) {
-                var remaining = Math.max(0, Number(data.remaining_stock));
-                var selectedSize = $('input[name="size"]:checked');
-                var stockUnits = Math.max(1, Number($('input[name="option"]:checked').data('stock-units')) || 1);
-                var maxQuantity = Math.min(10, Math.floor(remaining / stockUnits));
-                selectedSize.attr('data-in-cart', Number(data.in_cart));
-                $('#lk-detail-stock').attr('data-stock', Number(data.available_stock)).attr('data-in-cart', Number(data.in_cart));
-                $('#lk-detail-cart-count').text('In your cart: ' + data.in_cart + ' pcs | Can add: ' + remaining + ' pcs');
-                $('#leatherket-product-quantity').attr('max', Math.max(1, maxQuantity)).val(1);
-                $('.leatherket-purchase-panel .lk-qty-btn, .leatherket-purchase-panel .lk-qty-input, .leatherket-purchase-buttons button').prop('disabled', maxQuantity < 1);
+                var colorKey = colorId || 0;
+                var sizeKey = sizeId || 0;
+                var stockLabel = $('#lk-detail-stock');
+                var stockMap = JSON.parse(stockLabel.attr('data-variant-stock-map') || '{}');
+                stockMap[colorKey + ':' + sizeKey] = {
+                    stock: Number(data.available_stock),
+                    in_cart: Number(data.in_cart)
+                };
+                stockLabel.attr('data-variant-stock-map', JSON.stringify(stockMap));
+                stockLabel.attr('data-stock', Number(data.available_stock)).attr('data-in-cart', Number(data.in_cart));
+                $(document).trigger('lk:inventory-updated');
             }
         }).fail(function (xhr) {
             showFrontendAlert('error', (xhr.responseJSON && xhr.responseJSON.message) || 'Could not add product to cart.');

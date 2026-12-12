@@ -41,8 +41,9 @@
                         @php
                             $selectedOptionId = $item->options->optionId ?? null;
                             $selectedOptionName = $item->options->optionName ?? null;
-                            $selectedColorId = $item->options->colorId ?? null;
+                            $selectedColorId = $item->options->colorId ?? $item->model->colorIdForName($item->options->colorName ?? null);
                             $selectedColorName = $item->options->colorName ?? null;
+                            $activeColors = $item->model->colors->where('status', 'Active')->sortBy('colorName')->values();
                             $selectedSizeName = $item->options->sizeName ?? null;
                             $selectedSizeId = (int) ($item->options->sizeId ?? 0);
                             if (!$selectedSizeId && $selectedSizeName) {
@@ -50,7 +51,7 @@
                                 $selectedSizeId = $matchedSize ? (int) $matchedSize->id : 0;
                             }
                             $selectedSize = $selectedSizeId ? $item->model->sizes->firstWhere('id', $selectedSizeId) : null;
-                            $selectedSizeStock = $selectedSize ? $item->model->availableStockForSize($selectedSizeId) : $item->model->availableStock();
+                            $selectedSizeStock = $item->model->availableStockForVariant($selectedColorId, $selectedSizeId ?: null);
                             $selectedOptionStockUnits = max(1, (int) ($item->options->stockUnits ?? \App\Support\OptionStockQuantity::fromName($selectedOptionName)));
                         @endphp
                         <tr class="cart-item campaign-tracking-item"
@@ -80,12 +81,12 @@
                                     @endif
                                 </span>
 
-                                <small class="lk-cart-stock">Stock: {{ $item->model->isSoldOutForSize($selectedSizeId ?: null) ? 0 : $selectedSizeStock }} pcs</small>
-                                @if($item->model->colors->isNotEmpty())
+                                <small class="lk-cart-stock">Stock: {{ $item->model->isSoldOutForVariant($selectedColorId, $selectedSizeId ?: null) ? 0 : $selectedSizeStock }} pcs</small>
+                                @if($activeColors->isNotEmpty())
                                     <div class="mt-2 campaign-color-selector">
                                         <small class="d-block mb-1 font-weight-bold">Select Color</small>
                                         <div class="btn-group-toggle" data-toggle="buttons">
-                                            @foreach($item->model->colors as $color)
+                                            @foreach($activeColors as $color)
                                                 @php
                                                     $isSelectedColor = $selectedColorId
                                                         ? ((int) $selectedColorId === (int) $color->id)
@@ -105,6 +106,8 @@
                                             @endforeach
                                         </div>
                                     </div>
+                                @elseif($item->model->colors->isNotEmpty())
+                                    <small class="text-danger">No active colors are available.</small>
                                 @elseif($selectedColorName)
                                     <small class="text-muted">Color: {{ $selectedColorName }},</small>
                                 @endif

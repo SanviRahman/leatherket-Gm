@@ -12,6 +12,7 @@ use Intervention\Image\Facades\Image;
 use Yajra\Datatables\DataTables;
 use App\Http\Controllers\Controller;
 use App\Product;
+use App\ProductVariant;
 use App\Stock;
 use App\Store;
 use Illuminate\Http\Request;
@@ -100,6 +101,7 @@ class ProductController extends Controller
         $product->colors()->attach($request->productColor);
         
         $product->media()->attach($request->gallery);
+        ProductVariant::syncForProduct($product);
         if ($result) {
             $latestStock = new Stock();
             $latestStock->product_id = $product->id;
@@ -179,9 +181,18 @@ class ProductController extends Controller
         $requestedSizes = (array) $request->input('productSize', []);
         $protectedSizes = DB::table('product_size')->where('product_id', $id)->whereNotNull('stock')->pluck('size_id')->all();
         $historicalSizes = DB::table('order_products')->where('product_id', $id)->whereNotNull('size_id')->pluck('size_id')->all();
-        $product->sizes()->sync(array_values(array_unique(array_merge($requestedSizes, $protectedSizes, $historicalSizes))));
-        $product->colors()->sync($request->productColor);
+        $purchasedSizes = DB::table('purchases')->where('product_id', $id)->where('stock_source', 'size')->whereNotNull('size_id')->pluck('size_id')->all();
+        $product->sizes()->sync(array_values(array_unique(array_merge($requestedSizes, $protectedSizes, $historicalSizes, $purchasedSizes))));
+
+        $requestedColors = (array) $request->input('productColor', []);
+        $protectedColors = DB::table('product_variants')->where('product_id', $id)->where(function ($query) {
+            $query->whereNotNull('stock')
+                ->orWhereIn('id', DB::table('purchases')->select('variant_id')->whereNotNull('variant_id'))
+                ->orWhereIn('id', DB::table('order_products')->select('variant_id')->whereNotNull('variant_id'));
+        })->pluck('color_id')->all();
+        $product->colors()->sync(array_values(array_unique(array_merge($requestedColors, $protectedColors))));
         $product->media()->sync($request->gallery);
+        ProductVariant::syncForProduct($product);
         if ($result) {
             $response['status'] = 'success';
             $response['message'] = 'Successfully Add Product';

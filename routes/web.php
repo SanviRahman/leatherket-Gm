@@ -222,7 +222,7 @@ Route::group(['as' => 'admin.', 'prefix' => 'admin', 'namespace' => 'Admin', 'mi
     Route::resource('size', 'SizeController'); // Standard resource routes
     
     // Color
-    Route::post('color/status', 'ColorController@status'); // Custom route to change status
+    Route::post('color/status', 'ColorController@status')->name('color.status'); // Custom route to change status
     Route::get('color/get', 'ColorController@get'); // Custom route to retrieve colors
     Route::get('color/delete', 'ColorController@delete')->name('color.delete'); // Custom delete route
     Route::resource('color', 'ColorController'); // Standard resource routes
@@ -242,6 +242,7 @@ Route::group(['as' => 'admin.', 'prefix' => 'admin', 'namespace' => 'Admin', 'mi
     // Purchase
     Route::get('purchase/supplier', 'PurchaseController@supplier')->name('supplier');
     Route::get('purchase/product', 'PurchaseController@product')->name('product');
+    Route::get('purchase/variants', 'PurchaseController@variants')->name('purchase.variants');
     Route::resource('purchase', 'PurchaseController');
 
     // Product Stock
@@ -451,6 +452,7 @@ Route::group(['as' => 'manager.', 'prefix' => 'manager', 'namespace' => 'Manager
     // Purchase
     Route::get('purchase/supplier', 'PurchaseController@supplier')->name('supplier');
     Route::get('purchase/product', 'PurchaseController@product')->name('product');
+    Route::get('purchase/variants', 'PurchaseController@variants')->name('purchase.variants');
     Route::resource('purchase', 'PurchaseController');
 
     // Product Stock

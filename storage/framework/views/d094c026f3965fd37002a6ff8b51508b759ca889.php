@@ -41,45 +41,58 @@
 							    
                             <?php
                                 $activeSizes = $product->activeSizes;
+                                $activeColors = $product->activeColors;
                                 $hasAssignedSizes = $product->sizes->isNotEmpty();
-                                $cartQuantityForSize = function ($sizeId) use ($product) {
-                                    $selectedSize = $sizeId ? $product->sizes->firstWhere('id', (int) $sizeId) : null;
-                                    $usesSizeStock = $selectedSize && $selectedSize->pivot->stock !== null;
-
-                                    return (int) \Gloudemans\Shoppingcart\Facades\Cart::content()->filter(function ($item) use ($product, $sizeId, $usesSizeStock) {
+                                $hasAssignedColors = $product->colors->isNotEmpty();
+                                $initialColor = $activeColors->first();
+                                $initialSize = $activeSizes->first();
+                                $initialColorId = $initialColor ? (int) $initialColor->id : null;
+                                $initialSizeId = $initialSize ? (int) $initialSize->id : null;
+                                $initialOption = $product->options->first();
+                                $initialOptionStockUnits = \App\Support\OptionStockQuantity::fromName($initialOption->optionName ?? null);
+                                $colorOptions = $hasAssignedColors ? $activeColors : collect([null]);
+                                $sizeOptions = $hasAssignedSizes ? ($activeSizes->isNotEmpty() ? $activeSizes : collect([null])) : collect([null]);
+                                $variantStockMap = [];
+                                $cartQuantityForBucket = function ($bucket) use ($product) {
+                                    return (int) \Gloudemans\Shoppingcart\Facades\Cart::content()->filter(function ($item) use ($product, $bucket) {
                                         if ((int) $item->id !== (int) $product->id) {
                                             return false;
                                         }
-                                        $lineSizeId = (int) ($item->options->sizeId ?? 0);
-                                        if (!$lineSizeId && !empty($item->options->sizeName)) {
-                                            $lineSize = $product->sizes->firstWhere('sizeName', $item->options->sizeName);
-                                            $lineSizeId = $lineSize ? (int) $lineSize->id : 0;
-                                        }
-                                        $lineSize = $lineSizeId ? $product->sizes->firstWhere('id', $lineSizeId) : null;
-                                        $lineUsesSizeStock = $lineSize && $lineSize->pivot->stock !== null;
-
-                                        return $usesSizeStock
-                                            ? ($lineUsesSizeStock && $lineSizeId === (int) $sizeId)
-                                            : !$lineUsesSizeStock;
+                                        $colorId = (int) ($item->options->colorId ?? $product->colorIdForName($item->options->colorName ?? null));
+                                        $sizeId = (int) ($item->options->sizeId ?? $product->sizeIdForName($item->options->sizeName ?? null));
+                                        return $product->inventoryBucket($colorId ?: null, $sizeId ?: null)['key'] === $bucket['key'];
                                     })->sum(function ($item) {
                                         $units = $item->options->stockUnits ?? \App\Support\OptionStockQuantity::fromName($item->options->optionName ?? null);
                                         return (int) $item->qty * max(1, (int) $units);
                                     });
                                 };
-                                $initialSize = $activeSizes->first();
-                                $initialOption = $product->options->first();
-                                $initialOptionStockUnits = \App\Support\OptionStockQuantity::fromName($initialOption->optionName ?? null);
-                                $detailStock = $hasAssignedSizes && $activeSizes->isEmpty() ? 0 : ($initialSize ? $product->availableStockForSize($initialSize->id) : $product->availableStock());
-                                $detailCartCount = $cartQuantityForSize($initialSize ? $initialSize->id : null);
+                                foreach ($colorOptions as $colorOption) {
+                                    foreach ($sizeOptions as $sizeOption) {
+                                        $colorId = $colorOption ? (int) $colorOption->id : null;
+                                        $sizeId = $sizeOption ? (int) $sizeOption->id : null;
+                                        $bucket = $product->inventoryBucket($colorId, $sizeId);
+                                        $key = ($colorId ?: 0) . ':' . ($sizeId ?: 0);
+                                        $variantStockMap[$key] = [
+                                            'stock' => (int) $bucket['stock'],
+                                            'in_cart' => $cartQuantityForBucket($bucket),
+                                        ];
+                                    }
+                                }
+                                $initialBucket = $product->inventoryBucket($initialColorId, $initialSizeId);
+                                $detailStockOut = (int) $product->isStockOut === 1
+                                    || ($hasAssignedSizes && $activeSizes->isEmpty())
+                                    || ($hasAssignedColors && $activeColors->isEmpty());
+                                $detailStock = $detailStockOut ? 0 : (int) $initialBucket['stock'];
+                                $detailCartCount = $detailStockOut ? 0 : $cartQuantityForBucket($initialBucket);
                                 $detailAddableStock = max(0, $detailStock - $detailCartCount);
-                                $detailCannotAdd = (int) $product->isStockOut === 1 || ($hasAssignedSizes && $activeSizes->isEmpty()) || (int) floor($detailAddableStock / $initialOptionStockUnits) < 1;
+                                $detailCannotAdd = $detailStockOut || (int) floor($detailAddableStock / $initialOptionStockUnits) < 1;
                             ?>
 
-                                <?php if($product->colors->isNotEmpty()): ?>
+                                <?php if($activeColors->isNotEmpty()): ?>
                                     <div class="col-md-6 mb-3">
                                         <label class="form-label d-block font-weight-bolder">Select Color</label>
                                         <div class="btn-group-toggle" data-toggle="buttons">
-                                            <?php $__currentLoopData = $product->colors; $__env->addLoop($__currentLoopData); foreach($__currentLoopData as $index => $color): $__env->incrementLoopIndices(); $loop = $__env->getLastLoop(); ?>
+                                            <?php $__currentLoopData = $activeColors; $__env->addLoop($__currentLoopData); foreach($__currentLoopData as $index => $color): $__env->incrementLoopIndices(); $loop = $__env->getLastLoop(); ?>
                                                 <label class="btn btn-outline-secondary <?php echo e($index === 0 ? 'active' : ''); ?>">
                                                     <input 
                                                         type="radio" 
@@ -96,6 +109,8 @@
                                             <?php endforeach; $__env->popLoop(); $loop = $__env->getLastLoop(); ?>
                                         </div>
                                     </div>
+                                <?php elseif($hasAssignedColors): ?>
+                                    <div class="col-md-12 mb-3 text-danger">No active colors are currently available.</div>
                                 <?php endif; ?>
 
                                 <?php if($product->sizes->isNotEmpty() && $product->activeSizes->isNotEmpty()): ?>
@@ -109,8 +124,6 @@
                                                         name="size" 
                                                         id="size-<?php echo e($size->id); ?>" 
                                                         value="<?php echo e($size->id); ?>" 
-                                                        data-stock="<?php echo e($size->pivot->stock !== null ? max(0, (int) $size->pivot->stock) : $product->availableStock()); ?>"
-                                                        data-in-cart="<?php echo e($cartQuantityForSize($size->id)); ?>"
                                                         autocomplete="off" 
                                                         <?php echo e($index === 0 ? 'checked' : ''); ?>
 
@@ -154,7 +167,7 @@
                             <div class="leatherket-purchase-panel">
                                 <div class="leatherket-inventory mb-3" role="status">
                                     <span class="lk-product-code">Product Code: <?php echo e($product->productCode); ?></span>
-                                    <span id="lk-detail-stock" data-stock-out="<?php echo e((int) $product->isStockOut); ?>" data-stock="<?php echo e($detailStock); ?>" data-in-cart="<?php echo e($detailCartCount); ?>" class="leatherket-stock-label <?php echo e($detailStock <= 0 || (int) $product->isStockOut === 1 ? 'leatherket-stock-empty' : ''); ?>">
+                                    <span id="lk-detail-stock" data-stock-out="<?php echo e($detailStockOut ? 1 : 0); ?>" data-stock="<?php echo e($detailStock); ?>" data-in-cart="<?php echo e($detailCartCount); ?>" data-variant-stock-map='<?php echo json_encode($variantStockMap, 15, 512) ?>' class="leatherket-stock-label <?php echo e($detailStock <= 0 || (int) $product->isStockOut === 1 ? 'leatherket-stock-empty' : ''); ?>">
                                         <?php if($detailStock <= 0 || (int) $product->isStockOut === 1): ?>
                                             <i class="fa fa-times" aria-hidden="true"></i> Stock: 0 pcs (Sold out)
                                         <?php else: ?>
@@ -292,7 +305,7 @@
                 item_id: "<?php echo e($product->id); ?>", // Product ID
                 price: "<?php echo e($product->productSalePrice); ?>", // Product Price
                 item_category: "<?php echo e($product->category->name ?? 'Uncategorized'); ?>", // Product Category
-                item_variant: "<?php echo e($product->colors->first()->colorName ?? ''); ?> <?php echo e($product->activeSizes->first()->sizeName ?? ''); ?>", // Default Variant
+                item_variant: "<?php echo e($activeColors->first()->colorName ?? ''); ?> <?php echo e($product->activeSizes->first()->sizeName ?? ''); ?>", // Default Variant
                 quantity: 1,
                 currency: "BDT"
             }]
@@ -316,26 +329,32 @@
         var cartCountLabel = document.querySelector('#lk-detail-cart-count');
         var quantityButtons = document.querySelectorAll('.leatherket-quantity-spinner .lk-qty-btn');
         var purchaseButtons = document.querySelectorAll('.leatherket-purchase-buttons button');
+        var stockMap = {};
+
+        stockMap = JSON.parse(stockLabel.dataset.variantStockMap || '{}');
 
         function selectedStockUnits() {
             var option = document.querySelector('input[name="option"]:checked');
             return option ? Math.max(1, Number(option.dataset.stockUnits) || 1) : 1;
         }
 
-        function updateSelectedSize(input) {
-            var stock = Math.max(0, Number(input ? input.dataset.stock : stockLabel.dataset.stock) || 0);
-            var inCart = Math.max(0, Number(input ? input.dataset.inCart : stockLabel.dataset.inCart) || 0);
+        function selectedVariantKey() {
+            var color = document.querySelector('input[name="color"]:checked');
+            var size = document.querySelector('input[name="size"]:checked');
+            return (color ? color.value : 0) + ':' + (size ? size.value : 0);
+        }
+
+        function updateSelectedStock(stock, inCart) {
+            stock = Math.max(0, Number(stock) || 0);
+            inCart = Math.max(0, Number(inCart) || 0);
             var remaining = Math.max(0, stock - inCart);
             var maxQuantity = Math.min(10, Math.floor(remaining / selectedStockUnits()));
-            var productStockOut = stockLabel && stockLabel.dataset.stockOut === '1';
-            var unavailable = productStockOut || maxQuantity < 1;
+            var unavailable = stockLabel.dataset.stockOut === '1' || maxQuantity < 1;
 
-            if (stockLabel) {
-                stockLabel.classList.toggle('leatherket-stock-empty', productStockOut || stock === 0);
-                stockLabel.innerHTML = productStockOut || stock === 0
-                    ? '<i class="fa fa-times" aria-hidden="true"></i> Stock: 0 pcs (Sold out)'
-                    : '<i class="fa fa-check" aria-hidden="true"></i> Available stock: ' + stock.toLocaleString() + ' pcs';
-            }
+            stockLabel.classList.toggle('leatherket-stock-empty', unavailable);
+            stockLabel.innerHTML = unavailable
+                ? '<i class="fa fa-times" aria-hidden="true"></i> Stock: 0 pcs (Sold out)'
+                : '<i class="fa fa-check" aria-hidden="true"></i> Available stock: ' + stock.toLocaleString() + ' pcs';
             if (cartCountLabel) {
                 cartCountLabel.textContent = 'In your cart: ' + inCart + ' pcs | Can add: ' + remaining + ' pcs';
             }
@@ -348,32 +367,57 @@
             purchaseButtons.forEach(function (button) { button.disabled = unavailable; });
         }
 
-        $(document).on('change', 'input[name="size"]', function () {
-            updateSelectedSize(this);
-        });
+        function updateSelectedVariant() {
+            var color = document.querySelector('input[name="color"]:checked');
+            var colorId = color ? color.value : 0;
+            var sizeInputs = document.querySelectorAll('input[name="size"]');
+            var firstAvailable = null;
 
-        $(document).on('change', 'input[name="option"]', function () {
+            sizeInputs.forEach(function (input) {
+                var entry = stockMap[colorId + ':' + input.value] || {stock: 0, in_cart: 0};
+                var remaining = Math.max(0, Number(entry.stock) - Number(entry.in_cart));
+                var unavailable = stockLabel.dataset.stockOut === '1' || Math.floor(remaining / selectedStockUnits()) < 1;
+                input.disabled = unavailable;
+                if (input.closest('label')) {
+                    input.closest('label').classList.toggle('disabled', unavailable);
+                    if (unavailable) input.closest('label').classList.remove('active');
+                }
+                if (!unavailable && !firstAvailable) firstAvailable = input;
+            });
+
             var selectedSize = document.querySelector('input[name="size"]:checked');
-            updateSelectedSize(selectedSize);
-        });
+            if (selectedSize && selectedSize.disabled) {
+                selectedSize.checked = false;
+                selectedSize = null;
+            }
+            if (!selectedSize && firstAvailable) {
+                firstAvailable.checked = true;
+                if (firstAvailable.closest('label')) firstAvailable.closest('label').classList.add('active');
+                selectedSize = firstAvailable;
+            }
 
-        var selectedSize = document.querySelector('input[name="size"]:checked');
-        updateSelectedSize(selectedSize);
+            var key = selectedVariantKey();
+            var entry = stockMap[key] || {stock: 0, in_cart: 0};
+            updateSelectedStock(entry.stock, entry.in_cart);
+        }
 
-        var input = document.querySelector('#leatherket-product-quantity');
-        if (!input) return;
-        var holder = input.closest('.leatherket-quantity-spinner');
+        $(document).on('change', 'input[name="color"], input[name="size"], input[name="option"]', updateSelectedVariant);
+        $(document).on('lk:inventory-updated', updateSelectedVariant);
+        updateSelectedVariant();
+
+        if (!quantityInput) return;
+        var holder = quantityInput.closest('.leatherket-quantity-spinner');
         holder.querySelectorAll('.lk-qty-btn').forEach(function (button) {
             button.addEventListener('click', function () {
-                if (input.disabled) return;
-                var min = Number(input.min) || 1;
-                var max = Number(input.max) || 10;
-                var value = Math.min(max, Math.max(min, Number(input.value) || 1));
-                input.value = Math.min(max, Math.max(min, value + (button.dataset.type === 'plus' ? 1 : -1)));
+                if (quantityInput.disabled) return;
+                var min = Number(quantityInput.min) || 1;
+                var max = Number(quantityInput.max) || 10;
+                var value = Math.min(max, Math.max(min, Number(quantityInput.value) || 1));
+                quantityInput.value = Math.min(max, Math.max(min, value + (button.dataset.type === 'plus' ? 1 : -1)));
             });
         });
-        input.addEventListener('change', function () {
-            input.value = Math.min(Number(input.max) || 10, Math.max(1, Number(input.value) || 1));
+        quantityInput.addEventListener('change', function () {
+            quantityInput.value = Math.min(Number(quantityInput.max) || 10, Math.max(1, Number(quantityInput.value) || 1));
         });
     }());
 </script>

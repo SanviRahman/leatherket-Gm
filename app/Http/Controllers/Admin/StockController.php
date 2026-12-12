@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Option;
 use App\OrderProducts;
 use App\Product;
+use App\ProductVariant;
 use App\Purchase;
 use App\Stock;
 use Illuminate\Http\Request;
@@ -30,7 +31,7 @@ class StockController extends Controller
         $productIds = $data->pluck('product_id')->unique()->values();
         $products = $productIds->isEmpty()
             ? collect()
-            : Product::with('sizes')->whereIn('id', $productIds)->get()->keyBy('id');
+            : Product::with(['sizes', 'colors', 'variants'])->whereIn('id', $productIds)->get()->keyBy('id');
 
         $data->transform(function ($row) use ($products) {
             $product = $products->get($row->product_id);
@@ -48,13 +49,16 @@ class StockController extends Controller
     public function edit($id)
     {
         $stock = Stock::findOrFail($id);
-        $product = Product::with(['sizes', 'options'])->findOrFail($stock->product_id);
+        $product = Product::with(['sizes', 'orderedColors', 'variants.color', 'variants.size', 'options'])->findOrFail($stock->product_id);
+        $colors = $product->orderedColors;
+        $product->setRelation('colors', $colors);
+        $variantLookup = $product->variants->keyBy('variant_key');
         $options = Option::where('status', 'Active')
             ->orWhereIn('id', $product->options->pluck('id'))
             ->orderBy('optionName')
             ->get();
 
-        return view('admin.stock.edit', compact('stock', 'product', 'options'));
+        return view('admin.stock.edit', compact('stock', 'product', 'options', 'variantLookup', 'colors'));
     }
 
     public function update(Request $request, $id)
@@ -65,6 +69,8 @@ class StockController extends Controller
             'purchase_total' => 'required|integer|min:0|max:100000000',
             'size_stock' => 'nullable|array',
             'size_stock.*' => 'nullable|integer|min:0|max:100000000',
+            'variant_stock' => 'nullable|array',
+            'variant_stock.*' => 'nullable|integer|min:0|max:100000000',
             'proOption' => 'nullable|array',
             'proOption.*' => 'integer|exists:options,id',
             'optionPrices' => 'nullable|array',
@@ -97,10 +103,39 @@ class StockController extends Controller
                 $stock->save();
 
                 foreach ($data['size_stock'] ?? [] as $sizeId => $quantity) {
-                    DB::table('product_size')
-                        ->where('product_id', $product->id)
+                    if ($quantity === null && (
+                        Purchase::where('product_id', $product->id)->where('stock_source', 'size')->where('size_id', $sizeId)->exists()
+                        || OrderProducts::where('product_id', $product->id)->where('size_id', $sizeId)->where('size_stock_deducted', true)->exists()
+                    )) {
+                        continue;
+                    }
+
+                    $sizeStock = DB::table('product_size')->where('product_id', $product->id)
+                        ->where('size_id', $sizeId)->lockForUpdate()->first();
+                    if (!$sizeStock) {
+                        continue;
+                    }
+                    DB::table('product_size')->where('product_id', $product->id)
                         ->where('size_id', $sizeId)
                         ->update(['stock' => $quantity === null ? null : (int) $quantity, 'updated_at' => now()]);
+                }
+
+                foreach ($data['variant_stock'] ?? [] as $variantId => $quantity) {
+                    $variant = ProductVariant::where('product_id', $product->id)
+                        ->whereKey($variantId)->lockForUpdate()->first();
+                    if (!$variant) {
+                        continue;
+                    }
+
+                    if ($quantity === null && (
+                        Purchase::where('variant_id', $variant->id)->exists()
+                        || OrderProducts::where('variant_id', $variant->id)->exists()
+                    )) {
+                        continue;
+                    }
+
+                    $variant->stock = $quantity === null ? null : (int) $quantity;
+                    $variant->save();
                 }
 
                 $optionSync = [];
@@ -133,7 +168,8 @@ class StockController extends Controller
                 if ((int) $stock->stock !== 0 || (int) $stock->purchase !== 0
                     || Purchase::where('product_id', $stock->product_id)->exists()
                     || OrderProducts::where('product_id', $stock->product_id)->exists()
-                    || DB::table('product_size')->where('product_id', $stock->product_id)->whereNotNull('stock')->exists()) {
+                    || DB::table('product_size')->where('product_id', $stock->product_id)->whereNotNull('stock')->exists()
+                    || ProductVariant::where('product_id', $stock->product_id)->whereNotNull('stock')->where('stock', '>', 0)->exists()) {
                     throw new RuntimeException('Cannot delete stock with available quantity or purchase/order history. Use Edit to adjust stock.');
                 }
                 Log::warning('Admin deleted empty inventory row', [

@@ -168,7 +168,11 @@
                                         <tbody>
                                            
                                         @foreach(Cart::content() as $item)
-                                    
+                                            @php
+                                                $cartColorId = (int) ($item->options->colorId ?? $item->model->colorIdForName($item->options->colorName ?? null));
+                                                $cartSizeId = (int) ($item->options->sizeId ?? $item->model->sizeIdForName($item->options->sizeName ?? null));
+                                                $cartAvailableStock = $item->model->availableStockForVariant($cartColorId ?: null, $cartSizeId ?: null);
+                                            @endphp
                                         <tr class="cart-item">
                                             <td class="product-image" style="display: flex; flex-direction: row-reverse;">
                                                 <a href="#" >
@@ -182,7 +186,7 @@
                                             <td class="product-name">
                                                 
                                                 <span class="d-block">{{ $item->model->productName }}</span>
-                                                <small class="lk-cart-stock">Stock: {{ $item->model->isSoldOutForSize($item->options->sizeId ?? $item->model->sizeIdForName($item->options->sizeName ?? null)) ? 0 : $item->model->availableStockForSize($item->options->sizeId ?? $item->model->sizeIdForName($item->options->sizeName ?? null)) }} pcs</small>
+                                                <small class="lk-cart-stock">Stock: {{ $item->model->isSoldOutForVariant($cartColorId ?: null, $cartSizeId ?: null) ? 0 : $cartAvailableStock }} pcs</small>
                                                 <?php if($item->options->colorName){ ?>
                                                     <small class="text-muted" >Color: <?php echo $item->options->colorName; ?>,</small>
                                                 <?php } ?>
@@ -203,7 +207,7 @@
                                                     <div class="input-group-prepend">
                                                         <button class="btn btn-light btn-number" type="button" data-type="plus" data-field="quantity[{{ $item->id }}]"> + </button>
                                                     </div>
-                                                    <input type="text" name="quantity[{{ $item->id }}]" class="form-control input-number" placeholder="1" value="{{ $item->qty }}" min="1" max="{{ max(1, min(10, (int) floor($item->model->availableStockForSize($item->options->sizeId ?? $item->model->sizeIdForName($item->options->sizeName ?? null)) / max(1, (int) ($item->options->stockUnits ?? \App\Support\OptionStockQuantity::fromName($item->options->optionName ?? null)))))) }}" onchange="updateQuantity('{{ $item->rowId }}', this)">
+                                                    <input type="text" name="quantity[{{ $item->id }}]" class="form-control input-number" placeholder="1" value="{{ $item->qty }}" min="1" max="{{ max(1, min(10, (int) floor($cartAvailableStock / max(1, (int) ($item->options->stockUnits ?? \App\Support\OptionStockQuantity::fromName($item->options->optionName ?? null)))))) }}" onchange="updateQuantity('{{ $item->rowId }}', this)">
                                                     <div class="input-group-append">
                                                         <button class="btn btn-light btn-number" type="button" data-type="minus"  data-field="quantity[{{ $item->id }}]"> − </button>
                                                     </div>

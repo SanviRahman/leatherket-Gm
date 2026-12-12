@@ -8,12 +8,21 @@ class Purchase extends Model
 {
     public function product()
     {
-        return $this->belongsTo('App\Product');
+        return $this->belongsTo(Product::class);
     }
+
     public function supplier()
     {
-        return $this->belongsTo('App\Supplier');
+        return $this->belongsTo(Supplier::class);
     }
 
+    public function variant()
+    {
+        return $this->belongsTo(ProductVariant::class, 'variant_id');
+    }
 
+    public function size()
+    {
+        return $this->belongsTo(Size::class, 'size_id');
+    }
 }

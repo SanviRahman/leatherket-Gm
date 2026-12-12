@@ -15,13 +15,13 @@ class WebsiteController extends Controller
     public function index()
     {
         $slug = 'offer';
-        $topProducts = Product::where('status','Active')->with('media','categories','stockRecord','colors','sizes','options')->latest()->whereHas('categories', function ($query) use ($slug) {
+        $topProducts = Product::where('status','Active')->with('media','categories','stockRecord','colors','sizes','variants','options')->latest()->whereHas('categories', function ($query) use ($slug) {
             $query->where('categories.categorySlug','like', $slug);
         })->limit(12)->get();
-        $otherProducts = Product::where('status','Active')->with('media','categories','stockRecord','colors','sizes','options')->latest()->paginate(30);
+        $otherProducts = Product::where('status','Active')->with('media','categories','stockRecord','colors','sizes','variants','options')->latest()->paginate(30);
         $otherProducts->withPath('shop/');
         $slides = Slider::where('status','Active')->get();
-        $sections = Section::with(['category', 'category.products' => function ($query) { $query->visible()->with('stockRecord', 'colors', 'sizes', 'options', 'media'); }])->where('status','Active')->orderBy('sort')->get();
+        $sections = Section::with(['category', 'category.products' => function ($query) { $query->visible()->with('stockRecord', 'colors', 'sizes', 'variants', 'options', 'media'); }])->where('status','Active')->orderBy('sort')->get();
      
         return view('website.home',compact('slug','topProducts','otherProducts','slides','sections'));
     }
@@ -29,14 +29,14 @@ class WebsiteController extends Controller
     public function product($id)
     {
         
-        $product = Product::where('status','Active')->with('media','categories','stockRecord','colors','sizes','activeSizes','options')->where('products.id','like',$id)->first();
+        $product = Product::where('status','Active')->with('media','categories','stockRecord','colors','activeColors','sizes','variants','activeSizes','options')->where('products.id','like',$id)->first();
         if(!$product){
-            $product = Product::where('status','Active')->with('media','categories','stockRecord','colors','sizes','activeSizes','options')->where('products.productSlug','like',$id)->first();
+            $product = Product::where('status','Active')->with('media','categories','stockRecord','colors','activeColors','sizes','variants','activeSizes','options')->where('products.productSlug','like',$id)->first();
         }
         if (!$product) {
             abort(404);
         }
-        $relatedProducts = Product::where('status','Active')->with('media','categories','stockRecord','colors','sizes','options')
+        $relatedProducts = Product::where('status','Active')->with('media','categories','stockRecord','colors','sizes','variants','options')
         ->where('products.id','!=',$product->id)
         ->whereHas('categories', function ($query) use ($product) {
             $query->whereIn('categories.id', $product->categories->pluck('id'));
@@ -47,7 +47,7 @@ class WebsiteController extends Controller
 
     public function category($slug)
     {
-        $categoryProducts = Product::where('status','Active')->with('media','categories','stockRecord','colors','sizes','options')->whereHas('categories', function ($query) use ($slug) {
+        $categoryProducts = Product::where('status','Active')->with('media','categories','stockRecord','colors','sizes','variants','options')->whereHas('categories', function ($query) use ($slug) {
             $query->where('categories.categorySlug','like', $slug);
         })->orderBy('productCode', 'asc')->paginate(30);
         $category = Category::where('categories.categorySlug', $slug)->first();
@@ -57,9 +57,9 @@ class WebsiteController extends Controller
     public function shop()
     {
         if (isset($_REQUEST['q'])){
-            $shop = Product::where('status','Active')->with('media','categories','stockRecord','colors','sizes','options')->where('products.productName','like',"%{$_REQUEST['q']}%")->orderBy('productCode', 'asc')->paginate(30);
+            $shop = Product::where('status','Active')->with('media','categories','stockRecord','colors','sizes','variants','options')->where('products.productName','like',"%{$_REQUEST['q']}%")->orderBy('productCode', 'asc')->paginate(30);
         }else{
-            $shop = Product::where('status','Active')->with('media','categories','stockRecord','colors','sizes','options')->orderBy('productCode', 'asc')->paginate(30);
+            $shop = Product::where('status','Active')->with('media','categories','stockRecord','colors','sizes','variants','options')->orderBy('productCode', 'asc')->paginate(30);
         }
         return view('website.shop',compact('shop'));
     }
@@ -67,13 +67,13 @@ class WebsiteController extends Controller
     public function page($slug)
     {
         $page = Page::where('pageSlug','like',$slug)->first();
-        $relatedProducts = Product::where('status','Active')->with('media','categories','stockRecord','colors','sizes','options')->orderBy('productCode', 'asc')->limit(30)->get();
+        $relatedProducts = Product::where('status','Active')->with('media','categories','stockRecord','colors','sizes','variants','options')->orderBy('productCode', 'asc')->limit(30)->get();
         return view('website.page',compact('page','relatedProducts'));
     }
     
     public function campaign($slug)
     {
-        $campaign_data = Campaign::with(['products.options', 'products.colors', 'products.sizes', 'products.activeSizes', 'product.options', 'product.colors', 'product.sizes', 'product.activeSizes'])
+        $campaign_data = Campaign::with(['products.options', 'products.colors', 'products.sizes', 'products.activeSizes', 'products.variants', 'products.stockRecord', 'product.options', 'product.colors', 'product.sizes', 'product.activeSizes', 'product.variants', 'product.stockRecord'])
             ->where('slug', $slug)
             ->first();
 
@@ -160,7 +160,7 @@ class WebsiteController extends Controller
         public function loadProducts()
     {
         $otherProducts = Product::where('status', 'Active')
-            ->with(['media', 'categories', 'stockRecord', 'colors', 'sizes', 'options'])
+            ->with(['media', 'categories', 'stockRecord', 'colors', 'sizes', 'variants', 'options'])
             ->orderBy('productCode', 'asc')
             ->paginate(30);
 

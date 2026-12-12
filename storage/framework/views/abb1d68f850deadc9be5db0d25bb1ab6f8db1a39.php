@@ -34,7 +34,11 @@
                                     
                                     <span class="dc-quantity">Quantity: <?php echo e($item->qty); ?></span>
                                     <?php if($item->model): ?>
-                                        <small class="lk-cart-stock">Stock: <?php echo e($item->model->isSoldOutForSize($item->options->sizeId ?? $item->model->sizeIdForName($item->options->sizeName ?? null)) ? 0 : $item->model->availableStockForSize($item->options->sizeId ?? $item->model->sizeIdForName($item->options->sizeName ?? null))); ?> pcs</small>
+                                        <?php
+                                            $cartColorId = $item->options->colorId ?? $item->model->colorIdForName($item->options->colorName ?? null);
+                                            $cartSizeId = $item->options->sizeId ?? $item->model->sizeIdForName($item->options->sizeName ?? null);
+                                        ?>
+                                        <small class="lk-cart-stock">Stock: <?php echo e($item->model->isSoldOutForVariant($cartColorId, $cartSizeId) ? 0 : $item->model->availableStockForVariant($cartColorId, $cartSizeId)); ?> pcs</small>
                                     <?php endif; ?>
                                     <span class="dc-price">TK <?php echo e($item->price); ?></span>
                                 </div>

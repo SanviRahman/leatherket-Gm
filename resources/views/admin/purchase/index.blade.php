@@ -27,6 +27,7 @@
                                 <th>Date</th>
                                 <th>Invoice ID</th>
                                 <th>Product Name</th>
+                                <th>Variant</th>
                                 <th>Supplier Name</th>
                                 <th>Quantity</th>
                                 <th>Action</th>
@@ -61,6 +62,12 @@
 
                             </select>
                         </div>
+                        <div class="form-group" id="stock-item-group" style="display:none">
+                            <label id="stock-item-label" for="stockItemID">Stock Variation</label>
+                            <select id="stockItemSelect" class="form-control" style="width:100%"></select>
+                        </div>
+                        <input type="hidden" id="stockSource" value="product">
+                        <input type="hidden" id="stockItemID" value="">
                         <div class="form-group">
                             <label for="supplierID">Supplier Name</label>
                             <select name="productID" id="supplierID" class="form-control" style="width: 100%" ></select>
@@ -106,6 +113,7 @@
                     },
                     {data: "invoiceID"},
                     {data: "productName"},
+                    {data: "variantName"},
                     { data: "supplierName" },
                     { data: "quantity" },
                     {
@@ -143,10 +151,7 @@
                 ajax: {
                     url:'{{url('admin/purchase/supplier')}}',
                     processResults: function (data) {
-                        var data = $.parseJSON(data);
-                        return {
-                            results: data
-                        };
+                        return {results: typeof data === 'string' ? $.parseJSON(data) : data};
                     }
                 }
             });
@@ -154,18 +159,56 @@
             $("#productID").select2({
                 placeholder: "Select a Product",
                 ajax: {
-                    url:'{{url('admin/purchase/product')}}',
+                    url: '{{url('admin/purchase/product')}}',
                     processResults: function (data) {
-                        var data = $.parseJSON(data);
-                        return {
-                            results: data
-                        };
+                        return {results: typeof data === 'string' ? $.parseJSON(data) : data};
                     }
                 }
             });
 
+            function loadStockItems(productId, selectedSource, selectedItemId) {
+                var $items = $('#stockItemSelect');
+                $('#stockSource').val('product');
+                $('#stockItemID').val('');
+                $items.empty();
+                if (!productId) {
+                    $('#stock-item-group').hide();
+                    return;
+                }
+                $.get('{{route('admin.purchase.variants')}}', {product_id: productId}, function (response) {
+                    if (response.source === 'product' || !response.data.length) {
+                        $('#stock-item-group').hide();
+                        return;
+                    }
+                    $items.append(new Option('General / Shared Stock', 'product'));
+                    response.data.forEach(function (item) {
+                        $items.append(new Option(item.text, item.source + ':' + item.id));
+                    });
+                    var selectedValue = selectedSource === 'product' || !selectedSource
+                        ? 'product' : selectedSource + ':' + selectedItemId;
+                    $items.val(selectedValue);
+                    $('#stock-item-group').show();
+                    $items.trigger('change');
+                });
+            }
+
+            $('#stockItemSelect').on('change', function () {
+                var parts = String($(this).val() || 'product').split(':');
+                $('#stockSource').val(parts[0]);
+                $('#stockItemID').val(parts[1] || '');
+            });
+
+            $('#productID').on('change', function () {
+                loadStockItems($(this).val(), 'product', null);
+            });
 
             $(document).on("click", ".btn-add", function () {
+                $('#purchaseID').val('');
+                $('#stockItemSelect').val('product');
+                $('#stockItemID').val('');
+                $('#stockSource').val('product');
+                $('#stock-item-group').hide();
+                $('#productID').val(null).trigger('change');
                 $('.modal-title').text('Add New Purchase');
                 $('.modal-footer .btn-primary').text('Save');
                 $('.modal-footer .btn-primary').val('Save');
@@ -181,11 +224,12 @@
                     },
                     contentType: 'application/json',
                     success: function (response) {
-                        var data = JSON.parse(response);
+                        var data = typeof response === 'string' ? JSON.parse(response) : response;
                         $('#purchaseID').val(id);
                         $('#date').val(data['date']);
                         $('#invoiceID').val(data['invoiceID']);
-                        $("#productID").empty().append('<option value="' + data['product_id'] + '"  >' + data['productName'] + '</option>');
+                        $("#productID").empty().append('<option value="' + data['product_id'] + '" selected>' + data['productName'] + '</option>');
+                        loadStockItems(data['product_id'], data['stock_source'], data['stockItemID']);
                         $("#supplierID").empty().append('<option value="' + data['supplier_id'] + '"  >' + data['supplierName'] + '</option>');
                         $('#quantity').val(data['quantity']);
                         $('#oldQuantity').val(data['quantity']);
@@ -237,12 +281,14 @@
                             'date': date.val(),
                             'invoiceID': invoiceID.val(),
                             'productID': productID.val(),
+                            'stockSource': $('#stockSource').val(),
+                            'stockItemID': $('#stockItemID').val(),
                             'supplierID': supplierID.val(),
                             'quantity': quantity.val(),
                             '_token': token
                         },
                         success: function (response) {
-                            var data = JSON.parse(response);
+                            var data = typeof response === 'string' ? JSON.parse(response) : response;
                             if (data['status'] === 'success') {
                                 toastr.success(data["message"]);
                                 $('.modal').modal('toggle');
@@ -274,13 +320,15 @@
                             'date': date.val(),
                             'invoiceID': invoiceID.val(),
                             'productID': productID.val(),
+                            'stockSource': $('#stockSource').val(),
+                            'stockItemID': $('#stockItemID').val(),
                             'supplierID': supplierID.val(),
                             'quantity': quantity.val(),
                             'oldQuantity': oldQuantity.val(),
                             '_token': token
                         },
                         success: function (response) {
-                            var data = JSON.parse(response);
+                            var data = typeof response === 'string' ? JSON.parse(response) : response;
                             if (data['status'] === 'success') {
                                 toastr.success(data["message"]);
                                 $('.modal').modal('toggle');
@@ -321,7 +369,7 @@
                             },
                             contentType: "application/json",
                             success: function (response) {
-                                var data = JSON.parse(response);
+                                var data = typeof response === 'string' ? JSON.parse(response) : response;
                                 if (data['status'] === 'success') {
                                     toastr.success(data["message"]);
                                     table.ajax.reload();
@@ -351,7 +399,7 @@
                         '_token': token
                     },
                     success: function (response) {
-                        var data = JSON.parse(response);
+                        var data = typeof response === 'string' ? JSON.parse(response) : response;
                         if (data['status'] === 'success') {
                             toastr.success(data["message"]);
                             table.ajax.reload();

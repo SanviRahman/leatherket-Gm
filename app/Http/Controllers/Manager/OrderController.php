@@ -85,6 +85,15 @@ class OrderController extends Controller
                 $orderProducts->productName = $product['productName'];
                 $orderProducts->quantity = $product['productQuantity'];
                 $orderProducts->productPrice = $product['productPrice'];
+                $productModel = Product::with(['colors', 'sizes', 'variants'])->findOrFail($product['productID']);
+                $colorName = $product['colorName'] ?? null;
+                $sizeName = $product['sizeName'] ?? null;
+                $selection = $productModel->inventorySelectionForNames($colorName, $sizeName);
+                $orderProducts->colorName = $colorName;
+                $orderProducts->sizeName = $sizeName;
+                $orderProducts->size_id = $selection['size_id'];
+                $orderProducts->variant_id = $selection['variant_id'];
+                $orderProducts->size_stock_deducted = $selection['uses_size_stock'];
                 $orderProducts->save();
             }
 
@@ -1050,6 +1059,10 @@ class OrderController extends Controller
                     $op->forceDelete();
                 }
 
+                $productModels = Product::with(['colors', 'sizes', 'variants'])
+                    ->whereIn('id', collect($products)->pluck('productID')->unique())
+                    ->get()->keyBy('id');
+
                 foreach ($products as $product) {
                     $orderProducts = new OrderProducts();
                     $orderProducts->order_id = $id;
@@ -1060,15 +1073,14 @@ class OrderController extends Controller
                     $orderProducts->productPrice = $product['productPrice'];
                     $orderProducts->colorName = $product['productColor'] ?? null;
                     $orderProducts->sizeName = $product['productSize'] ?? null;
-                    $orderProducts->size_id = !empty($product['productSize'])
-                        ? DB::table('product_size')->join('sizes', 'sizes.id', '=', 'product_size.size_id')
-                            ->where('product_size.product_id', $product['productID'])
-                            ->where('sizes.sizeName', $product['productSize'])
-                            ->value('sizes.id')
-                        : null;
-                    $orderProducts->size_stock_deducted = $orderProducts->size_id
-                        ? DB::table('product_size')->where('product_id', $product['productID'])->where('size_id', $orderProducts->size_id)->value('stock') !== null
-                        : false;
+                    $productModel = $productModels->get($product['productID']);
+                    $selection = $productModel
+                        ? $productModel->inventorySelectionForNames($orderProducts->colorName, $orderProducts->sizeName)
+                        : [];
+                    $orderProducts->size_id = $selection['size_id'] ?? null;
+                    $orderProducts->variant_id = isset($selection['type']) && $selection['type'] === 'variant'
+                        ? $selection['variant_id'] : null;
+                    $orderProducts->size_stock_deducted = $selection['uses_size_stock'] ?? false;
                     $orderProducts->optionName = $product['productOption'] ?? null;
                     $orderProducts->stock_units = OptionStockQuantity::fromName($orderProducts->optionName);
                     $orderProducts->save();
@@ -1173,9 +1185,9 @@ class OrderController extends Controller
     public function product(Request $request)
     {
         if (isset($request['q'])) {
-            $products = Product::query()->where('productName', 'like', '%' . $request['q'] . '%')->get();
+            $products = Product::query()->with(['colors', 'sizes'])->where('productName', 'like', '%' . $request['q'] . '%')->get();
         } else {
-            $products = Product::all();
+            $products = Product::with(['colors', 'sizes'])->get();
         }
         $product = array();
         foreach ($products as $item) {
@@ -1190,7 +1202,13 @@ class OrderController extends Controller
                 "text" => $item->productName,
                 "image" => $item->productImage,
                 "productCode" => $item->productCode,
-                "productPrice" => $item->price()
+                "productPrice" => $item->price(),
+                "colors" => $item->colors->map(function ($color) {
+                    return ['id' => $color->id, 'name' => $color->colorName];
+                })->values()->all(),
+                "sizes" => $item->sizes->where('status', 'Active')->map(function ($size) {
+                    return ['id' => $size->id, 'name' => $size->sizeName];
+                })->values()->all()
             );
         }
         $data['data'] = $product;

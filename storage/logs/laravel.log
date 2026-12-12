@@ -20131,3 +20131,8 @@ Did you mean one of these?
 "} 
 [2026-11-28 00:09:33] local.INFO: Admin inventory adjustment {"user_id":1,"stock_id":270,"product_id":4,"old":15,"new":50,"operation":"set","purchase_old":15,"purchase_new":50} 
 [2026-11-28 10:23:47] local.INFO: Admin inventory adjustment {"user_id":1,"stock_id":270,"product_id":4,"old":50,"new":50,"operation":"keep","purchase_old":50,"purchase_new":50} 
+[2026-12-01 14:26:27] local.INFO: Admin inventory adjustment {"user_id":1,"stock_id":270,"product_id":4,"old":50,"new":50,"operation":"keep","purchase_old":50,"purchase_new":50} 
+[2026-12-01 14:27:15] local.INFO: Admin inventory adjustment {"user_id":1,"stock_id":270,"product_id":4,"old":50,"new":50,"operation":"keep","purchase_old":50,"purchase_new":50} 
+[2026-12-01 14:28:48] local.INFO: Admin inventory adjustment {"user_id":1,"stock_id":270,"product_id":4,"old":50,"new":50,"operation":"keep","purchase_old":50,"purchase_new":50} 
+[2026-12-01 14:56:01] local.INFO: Admin inventory adjustment {"user_id":1,"stock_id":270,"product_id":4,"old":50,"new":50,"operation":"keep","purchase_old":50,"purchase_new":70} 
+[2026-12-01 15:15:55] local.INFO: Admin inventory adjustment {"user_id":1,"stock_id":268,"product_id":2,"old":20,"new":30,"operation":"add","purchase_old":20,"purchase_new":30} 
