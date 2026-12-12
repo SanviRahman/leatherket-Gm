@@ -23,33 +23,20 @@ class StockController extends Controller
 
     public function show($id)
     {
-        $data = DB::table('stocks')
-            ->join('products', 'stocks.product_id', '=', 'products.id')
-            ->select('stocks.id', 'stocks.product_id', 'stocks.purchase', 'stocks.stock', 'products.productName', 'products.productCode')
-            ->orderByDesc('stocks.created_at')->get();
-
-        $productIds = $data->pluck('product_id')->unique()->values();
-        $products = $productIds->isEmpty()
-            ? collect()
-            : Product::with(['sizes', 'colors', 'variants'])->whereIn('id', $productIds)->get()->keyBy('id');
-
-        $data->transform(function ($row) use ($products) {
-            $product = $products->get($row->product_id);
-            if ($product) {
-                $product->setRelation('stockRecord', (object) ['stock' => $row->stock]);
-                $row->stock = $product->availableStockTotal();
-            }
-
-            return $row;
-        });
-
-        return ['data' => $data];
+        return ['data' => Stock::overviewRows()];
     }
 
     public function edit($id)
     {
         $stock = Stock::findOrFail($id);
         $product = Product::with(['sizes', 'orderedColors', 'variants.color', 'variants.size', 'options'])->findOrFail($stock->product_id);
+        if ($product->colors->isNotEmpty()) {
+            $expectedCount = $product->colors->count() * max(1, $product->sizes->count());
+            if ($product->variants->count() !== $expectedCount) {
+                ProductVariant::syncForProduct($product);
+                $product->load(['sizes', 'orderedColors', 'variants.color', 'variants.size']);
+            }
+        }
         $colors = $product->orderedColors;
         $product->setRelation('colors', $colors);
         $variantLookup = $product->variants->keyBy('variant_key');
@@ -81,26 +68,6 @@ class StockController extends Controller
             DB::transaction(function () use ($id, $data) {
                 $stock = Stock::whereKey($id)->lockForUpdate()->firstOrFail();
                 $product = Product::findOrFail($stock->product_id);
-                $old = (int) $stock->stock;
-                $oldPurchase = (int) $stock->purchase;
-                $new = $old;
-                $amount = (int) ($data['quantity'] ?? 0);
-
-                if ($data['operation'] === 'add') {
-                    $new = $old + $amount;
-                } elseif ($data['operation'] === 'subtract') {
-                    $new = $old - $amount;
-                } elseif ($data['operation'] === 'set') {
-                    $new = $amount;
-                }
-
-                if ($new < 0 || $new > 100000000) {
-                    throw new RuntimeException('Available Stock must remain between 0 and 100,000,000.');
-                }
-
-                $stock->stock = $new;
-                $stock->purchase = (int) $data['purchase_total'];
-                $stock->save();
 
                 foreach ($data['size_stock'] ?? [] as $sizeId => $quantity) {
                     if ($quantity === null && (
@@ -137,6 +104,33 @@ class StockController extends Controller
                     $variant->stock = $quantity === null ? null : (int) $quantity;
                     $variant->save();
                 }
+
+                $product->load(['colors', 'sizes', 'variants', 'stockRecord']);
+                $old = (int) $stock->stock;
+                $baseStock = max(0, $old);
+                $oldPurchase = (int) $stock->purchase;
+                $new = $old;
+                $amount = (int) ($data['quantity'] ?? 0);
+
+                if (!$product->usesSharedStock() && ($data['operation'] === 'set' || ($data['operation'] !== 'keep' && $amount > 0))) {
+                    throw new RuntimeException('Shared Stock Adjustment applies only when no variations are set or at least one variation is left blank to use Shared Stock. Update the specific variation quantities below instead.');
+                }
+
+                if ($data['operation'] === 'add') {
+                    $new = $baseStock + $amount;
+                } elseif ($data['operation'] === 'subtract') {
+                    $new = $baseStock - $amount;
+                } elseif ($data['operation'] === 'set') {
+                    $new = $amount;
+                }
+
+                if ($new < 0 || $new > 100000000) {
+                    throw new RuntimeException('Available Stock must remain between 0 and 100,000,000.');
+                }
+
+                $stock->stock = $new;
+                $stock->purchase = (int) $data['purchase_total'];
+                $stock->save();
 
                 $optionSync = [];
                 foreach ($data['proOption'] ?? [] as $optionId) {

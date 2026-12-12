@@ -288,7 +288,7 @@ class CartController extends Controller
             ], 422);
         }
         Cart::update($item->rowId, (int) $validated['quantity']);
-        if (session_status() !== PHP_SESSION_ACTIVE) {
+        if (session_status() !== PHP_SESSION_ACTIVE && !headers_sent()) {
             session_start();
         }
          // Calculate delivery discount if any product has free delivery
@@ -803,7 +803,7 @@ class CartController extends Controller
      */
     public function updateCampaignProduct(Request $request)
     {
-        if (session_status() !== PHP_SESSION_ACTIVE) {
+        if (session_status() !== PHP_SESSION_ACTIVE && !headers_sent()) {
             session_start();
         }
 
@@ -838,7 +838,7 @@ class CartController extends Controller
 
         if ($selected && !$existingCartItem) {
             $selectedOption = $campaignProduct->options->first();
-            $activeColors = $campaignProduct->colors->where('status', 'Active')->sortBy('colorName')->values();
+            $activeColors = $campaignProduct->colors->where('status', 'Active')->values();
             if ($campaignProduct->colors->isNotEmpty() && $activeColors->isEmpty()) {
                 return response()->json(['status' => 'error', 'message' => 'No active colors are available for this product.'], 422);
             }
@@ -928,7 +928,7 @@ class CartController extends Controller
      */
     public function updateCampaignQuantity(Request $request)
     {
-        if (session_status() !== PHP_SESSION_ACTIVE) {
+        if (session_status() !== PHP_SESSION_ACTIVE && !headers_sent()) {
             session_start();
         }
 
@@ -970,7 +970,7 @@ class CartController extends Controller
      */
     public function updateCampaignOption(Request $request)
     {
-        if (session_status() !== PHP_SESSION_ACTIVE) {
+        if (session_status() !== PHP_SESSION_ACTIVE && !headers_sent()) {
             session_start();
         }
 
@@ -1023,7 +1023,7 @@ class CartController extends Controller
      */
     public function updateCampaignColor(Request $request)
     {
-        if (session_status() !== PHP_SESSION_ACTIVE) {
+        if (session_status() !== PHP_SESSION_ACTIVE && !headers_sent()) {
             session_start();
         }
 

@@ -53,21 +53,17 @@
                             <div class="form-group mb-3">
                                 <label for="productCategory">Categories <span class="text-danger">*</span></label>
                                 <select class="form-control" id="productCategory" data-toggle="select2" multiple="multiple" data-placeholder="Choose ...">
-                                    <option>Select</option>
                                 </select>
                             </div>
                             <div class="form-group mb-3">
                                 <label for="productSize">Size <span class="text-danger">*</span></label>
                                 <select class="form-control" id="productSize" data-toggle="select2" multiple="multiple" data-placeholder="Choose ...">
-                                    <option>Select</option>
-                                
                                 </select>
                             </div>
                             
                             <div class="form-group mb-3">
                                 <label for="productColor">Color <span class="text-danger">*</span></label>
                                 <select class="form-control" id="productColor" data-toggle="select2" multiple="multiple" data-placeholder="Choose ...">
-                                    <option>Select</option>
                                 </select>
                             </div>
 
@@ -198,65 +194,95 @@
                     $('.total').empty().append(numRows);
                 }
             });
+            function bindSelect2Order($select) {
+                $select.off('select2:select.lkOrder').on('select2:select.lkOrder', function (e) {
+                    var data = e.params && e.params.data ? e.params.data : null;
+                    if (!data || typeof data.id === 'undefined') {
+                        return;
+                    }
+                    var $option = data.element && $(data.element).is('option')
+                        ? $(data.element)
+                        : $select.find('option').filter(function () {
+                            return String(this.value) === String(data.id);
+                        }).first();
+                    if ($option.length) {
+                        $option.detach();
+                        $select.append($option);
+                        $select.trigger('change.select2');
+                    }
+                });
+            }
+
+            function initProductSelect2() {
+                $("#productCategory").select2({
+                    placeholder: "Select a Category",
+                    multiple: true,
+                    ajax: {
+                        type: "post",
+                        url: '{{url('manager/product/category')}}',
+                        data: function (params) {
+                            return { q: params.term || '', '_token': token };
+                        },
+                        processResults: function (data) {
+                            return {
+                                results: typeof data === 'string' ? $.parseJSON(data) : data
+                            };
+                        }
+                    }
+                });
+
+                $("#productSize").select2({
+                    placeholder: "Select Size",
+                    multiple: true,
+                    ajax: {
+                        type: "post",
+                        url: '{{url('manager/product/size')}}',
+                        data: function (params) {
+                            return { q: params.term || '', '_token': token };
+                        },
+                        processResults: function (data) {
+                            return {
+                                results: typeof data === 'string' ? $.parseJSON(data) : data
+                            };
+                        }
+                    }
+                });
+                bindSelect2Order($("#productSize"));
+
+                $("#productColor").select2({
+                    placeholder: "Select Color",
+                    multiple: true,
+                    ajax: {
+                        type: "post",
+                        url: '{{url('manager/product/color')}}',
+                        data: function (params) {
+                            return { q: params.term || '', '_token': token };
+                        },
+                        processResults: function (data) {
+                            return {
+                                results: typeof data === 'string' ? $.parseJSON(data) : data
+                            };
+                        }
+                    }
+                });
+                bindSelect2Order($("#productColor"));
+            }
+
             $(document).on("click", ".btn-add", function () {
                 var modal = $('#modal');
+                $('#productID').val('');
+                $('#productName, #productSlug, #productCode, #productRegularPrice, #productSalePrice, #MetaTitle, #MetaKeywords, #MetaDescription').val('');
+                $('#productDetails').summernote('code', '');
+                $('#productCategory, #productSize, #productColor').empty().trigger('change');
+                $('.single-image').html('<div class="image-holder placeholder"><i class="mdi mdi-folder-image"></i></div>');
+                $('.image-list').html('<div class="image-holder placeholder cursor-auto"><i class="mdi mdi-folder-image"></i></div>');
                 modal.find('.modal-title').text('Add New Product');
                 modal.find('.modal-footer .btn-primary').text('Save');
                 modal.find('.modal-footer .btn-primary').val('Save');
                 modal.modal('show');
             });
 
-            $("#productCategory").select2({
-                placeholder: "Select a Category",
-                multiple:true,
-                ajax: {
-                    type: "post",
-                    url:'{{url('manager/product/category')}}',
-                    data: {
-                        '_token': token
-                    },
-                    processResults: function (data) {
-                        return {
-                            results: $.parseJSON(data)
-                        };
-                    }
-                }
-            });
-            // Initialize Select2 for Product Size
-            $("#productSize").select2({
-                placeholder: "Select Size",
-                multiple: true,
-                ajax: {
-                    type: "post",
-                    url: '{{url('manager/product/size')}}', // Update this URL as needed
-                    data: {
-                        '_token': token
-                    },
-                    processResults: function (data) {
-                        return {
-                            results: $.parseJSON(data)
-                        };
-                    }
-                }
-            });
-            
-            // Initialize Select2 for Product Color
-            $("#productColor").select2({
-                placeholder: "Select Color",
-                multiple: true,
-                ajax: {
-                    type: "post",
-                    url: '{{url('manager/product/color')}}', // Update this URL as needed
-                    data: {
-                        '_token': token
-                    },
-                    processResults: function (data) {
-                        return {
-                            results: $.parseJSON(data)
-                        };
-                    }
-                }
-            });
+            initProductSelect2();
             
             $(document).on("click", ".btn-edit", function () {
                 var id = $(this).attr('data-id');
@@ -279,72 +305,21 @@
                         $.each(data['categories'], function (key, value) {
                             $("#productCategory").append('<option value="' + value.id + '" selected>' + value.categoryName + '</option>');
                         });
-            
-                        // Initialize Select2 for Product Category
-                        $("#productCategory").select2({
-                            placeholder: "Select a Category",
-                            multiple: true,
-                            ajax: {
-                                type: "post",
-                                url: '{{url('manager/product/category')}}',
-                                data: {
-                                    '_token': token
-                                },
-                                processResults: function (data) {
-                                    return {
-                                        results: $.parseJSON(data)
-                                    };
-                                }
-                            }
-                        });
-            
+                        $("#productCategory").trigger('change.select2');
+
                         // Populate product size
                         $("#productSize").empty();
                         $.each(data['sizes'], function (key, value) {
                             $("#productSize").append('<option value="' + value.id + '" selected>' + value.sizeName + '</option>');
                         });
-            
-                        // Initialize Select2 for Product Size
-                        $("#productSize").select2({
-                            placeholder: "Select Size",
-                            multiple: true,
-                            ajax: {
-                                type: "post",
-                                url: '{{url('manager/product/size')}}', // Update this URL if necessary
-                                data: {
-                                    '_token': token
-                                },
-                                processResults: function (data) {
-                                    return {
-                                        results: $.parseJSON(data)
-                                    };
-                                }
-                            }
-                        });
-            
+                        $("#productSize").trigger('change.select2');
+
                         // Populate product color
                         $("#productColor").empty();
                         $.each(data['colors'], function (key, value) {
                             $("#productColor").append('<option value="' + value.id + '" selected>' + value.colorName + '</option>');
                         });
-            
-                        // Initialize Select2 for Product Color
-                        $("#productColor").select2({
-                            placeholder: "Select Color",
-                            multiple: true,
-                            ajax: {
-                                type: "post",
-                                url: '{{url('manager/product/color')}}', // Update this URL if necessary
-                                data: {
-                                    '_token': token
-                                },
-                                processResults: function (data) {
-                                    return {
-                                        results: $.parseJSON(data)
-                                    };
-                                }
-                            }
-                        });
+                        $("#productColor").trigger('change.select2');
             
                         // Populate product image
                         var html = ('<div class="image-holder image-"><img src="{{ \App\Support\PublicMedia::url('product/thumbnail/') }}/' + data['productImage'] + '"><button type="button" class="btn btn-danger btn-xs waves-effect waves-light remove-image float-right"><i class="mdi mdi-close"></i></button><input type="hidden" name="imageID" value="' + data['productImage'] + '"></div>');
@@ -546,6 +521,7 @@
 
                         }
                     });
+                    return;
                 }
                 // ID check
                 if (!productID) {

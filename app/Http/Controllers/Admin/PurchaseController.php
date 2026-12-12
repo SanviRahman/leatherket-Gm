@@ -153,10 +153,9 @@ class PurchaseController extends Controller
         $items = collect();
 
         if ($product->colors->isNotEmpty()) {
-            $items = ProductVariant::with(['color', 'size'])->where('product_id', $product->id)
-                ->whereIn('color_id', $product->colors->pluck('id'))->orderBy('id')->get()->map(function ($variant) {
-                    return ['id' => $variant->id, 'text' => $variant->label(), 'source' => 'variant'];
-                });
+            $items = ProductVariant::orderedForProduct($product)->map(function ($variant) {
+                return ['id' => $variant->id, 'text' => $variant->label(), 'source' => 'variant'];
+            });
         }
 
         if ($product->sizes->isNotEmpty()) {

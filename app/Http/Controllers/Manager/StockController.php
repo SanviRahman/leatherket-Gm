@@ -49,11 +49,7 @@ class StockController extends Controller
      */
     public function show($id)
     {
-        $stock['data'] = DB::table('stocks')
-            ->select( 'stocks.*','products.productName')
-            ->join('products', 'stocks.product_id', '=', 'products.id')
-            ->latest('stocks.created_at')->get();
-        return $stock;
+        return ['data' => Stock::overviewRows()];
     }
 
     /**

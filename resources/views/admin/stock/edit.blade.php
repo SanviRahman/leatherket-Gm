@@ -32,19 +32,20 @@
                         <div class="col-md-3 form-group">
                             <label>Shared Stock Adjustment</label>
                             <select class="form-control" name="operation" id="stock-operation" required>
-                                <option value="keep" {{ old('operation', 'keep') === 'keep' ? 'selected' : '' }}>Keep current stock ({{ $stock->stock }})</option>
+                                <option value="keep" {{ old('operation', 'keep') === 'keep' ? 'selected' : '' }}>Keep current stock ({{ max(0, (int) $stock->stock) }})</option>
                                 <option value="add" {{ old('operation') === 'add' ? 'selected' : '' }}>Add quantity (+)</option>
                                 <option value="subtract" {{ old('operation') === 'subtract' ? 'selected' : '' }}>Subtract quantity (-)</option>
                                 <option value="set" {{ old('operation') === 'set' ? 'selected' : '' }}>Set available quantity (=)</option>
                             </select>
                         </div>
                         <div class="col-md-3 form-group">
-                            <label>Quantity</label>
+                            <label for="shared-stock-quantity">Additional Stock</label>
                             <input id="shared-stock-quantity" class="form-control" type="number" min="0" max="100000000" name="quantity" value="{{ old('quantity', 0) }}">
                         </div>
                     </div>
-                    <small class="text-muted">Shared stock is used only by products, sizes or color combinations whose own stock is left blank.</small>
-                    <span id="shared-stock-current" data-current="{{ $stock->stock }}" class="d-none"></span>
+                    <small class="text-muted d-block">Shared stock is used only by products, sizes or color combinations whose own stock is left blank.</small>
+                    <small id="shared-stock-inactive-note" class="text-warning d-none">All active variations have specific quantities set, so Shared Stock Adjustment will not change Available Quantity unless a variation field is left blank.</small>
+                    <span id="shared-stock-current" data-current="{{ max(0, (int) $stock->stock) }}" class="d-none"></span>
                 </div>
             </div>
 
@@ -211,10 +212,10 @@ $(function () {
     var optionPriceCache = {};
 
     function sharedStock() {
-        var current = Number($('#shared-stock-current').data('current')) || 0;
-        var amount = Number($('#shared-stock-quantity').val()) || 0;
+        var current = Math.max(0, Number($('#shared-stock-current').data('current')) || 0);
+        var amount = Math.max(0, Number($('#shared-stock-quantity').val()) || 0);
         var operation = $('#stock-operation').val();
-        if (operation === 'add') return Math.max(0, current + amount);
+        if (operation === 'add') return current + amount;
         if (operation === 'subtract') return Math.max(0, current - amount);
         if (operation === 'set') return amount;
         return current;
@@ -252,9 +253,9 @@ $(function () {
                 }
             });
 
-            if (!hasActiveVariant) return 0;
+            if (!hasActiveVariant) return {total: 0, usesShared: false};
             $.each(fallbackSizes, function (sizeId, quantity) { total += quantity; });
-            return total + (needsShared ? sharedStock() : 0);
+            return {total: total + (needsShared ? sharedStock() : 0), usesShared: needsShared};
         }
 
         var $sizes = $('.size-stock-input');
@@ -270,15 +271,17 @@ $(function () {
                     total += Math.max(0, Number($input.val()) || 0);
                 }
             });
-            if (!hasActiveSize) return 0;
-            return total + (needsShared ? sharedStock() : 0);
+            if (!hasActiveSize) return {total: 0, usesShared: false};
+            return {total: total + (needsShared ? sharedStock() : 0), usesShared: needsShared};
         }
 
-        return sharedStock();
+        return {total: sharedStock(), usesShared: true};
     }
 
     function updateSummary() {
-        $('#available-stock-total').text(calculateAvailableStock());
+        var summary = calculateAvailableStock();
+        $('#available-stock-total').text(summary.total);
+        $('#shared-stock-inactive-note').toggleClass('d-none', summary.usesShared);
     }
 
     $('#purchase-total, #shared-stock-quantity, #stock-operation, .size-stock-input, .variant-stock-input').on('input change', updateSummary);

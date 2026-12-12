@@ -35,33 +35,38 @@ class ProductController extends Controller
 
     public function store(Request $request)
     {
+        $result = false;
+        DB::transaction(function () use ($request, &$result) {
+            $product = new Product();
+            $product->productName = $request->productName;
+            $product->productSlug = $this->slug($request->productSlug);
+            $product->productCode = $request->productCode;
+            $product->productDetails = $request->productDetails;
+            $product->productRegularPrice = $request->productRegularPrice;
+            $product->productSalePrice = $request->productSalePrice;
+            $product->MetaTitle = $request->MetaTitle;
+            $product->MetaKey = $request->MetaKeywords;
+            $product->MetaDescription = $request->MetaDescription;
+            $product->productImage = $request->imageID;
+            $result = $product->save();
+            $product->categories()->attach($request->productCategory);
+            $product->syncAttributesAndVariants(
+                (array) $request->input('productColor', []),
+                (array) $request->input('productSize', [])
+            );
+            $product->media()->attach($request->gallery);
+            if ($result) {
+                $latestStock = new Stock();
+                $latestStock->product_id = $product->id;
+                $latestStock->purchase = 0;
+                $latestStock->stock = 0;
+                $latestStock->save();
+            }
+        }, 3);
 
-        $product = new Product();
-        $product->productName = $request->productName;
-        $product->productSlug = $this->slug($request->productSlug);
-        $product->productCode = $request->productCode;
-        $product->productDetails = $request->productDetails;
-        $product->productRegularPrice = $request->productRegularPrice;
-        $product->productSalePrice = $request->productSalePrice;
-        $product->MetaTitle = $request->MetaTitle;
-        $product->MetaKey = $request->MetaKeywords;
-        $product->MetaDescription = $request->MetaDescription;
-        $product->productImage = $request->imageID;
-        $result = $product->save();
-        $product->categories()->attach($request->productCategory);
-        $product->sizes()->attach($request->productSize);
-        $product->colors()->attach($request->productColor);
-        $product->media()->attach($request->gallery);
-        ProductVariant::syncForProduct($product);
         if ($result) {
-            $latestStock = new Stock();
-            $latestStock->product_id = $product->id;
-            $latestStock->purchase = 0;
-            $latestStock->stock = 0;
-            $latestStock->save();
             $response['status'] = 'success';
             $response['message'] = 'Successfully Add Product';
-
         } else {
             $response['status'] = 'failed';
             $response['message'] = 'Unsuccessful to Add Product';
@@ -151,42 +156,34 @@ class ProductController extends Controller
 
     public function update(Request $request, $id)
     {
+        $result = false;
+        DB::transaction(function () use ($request, $id, &$result) {
+            $product = Product::findOrFail($id);
+            $product->productName = $request->productName;
+            $product->productSlug = $this->slug($request->productSlug, $id);
+            $product->productCode = $request->productCode;
+            $product->productDetails = $request->productDetails;
+            $product->productRegularPrice = $request->productRegularPrice;
+            $product->productSalePrice = $request->productSalePrice;
+            $product->MetaTitle = $request->MetaTitle;
+            $product->MetaKey = $request->MetaKeywords;
+            $product->MetaDescription = $request->MetaDescription;
+            $product->productImage = $request->imageID;
+            $result = $product->save();
+            $product->categories()->sync($request->productCategory);
+            $product->syncAttributesAndVariants(
+                (array) $request->input('productColor', []),
+                (array) $request->input('productSize', [])
+            );
+            $product->media()->sync($request->gallery);
+        }, 3);
 
-        $product = Product::find($id);
-        $product->productName = $request->productName;
-        $product->productSlug = $this->slug($request->productSlug,$id);
-        $product->productCode = $request->productCode;
-        $product->productDetails = $request->productDetails;
-        $product->productRegularPrice = $request->productRegularPrice;
-        $product->productSalePrice = $request->productSalePrice;
-        $product->MetaTitle = $request->MetaTitle;
-        $product->MetaKey = $request->MetaKeywords;
-        $product->MetaDescription = $request->MetaDescription;
-        $product->productImage = $request->imageID;
-        $result = $product->save();
-        $product->categories()->sync($request->productCategory);
-        $requestedSizes = (array) $request->input('productSize', []);
-        $protectedSizes = DB::table('product_size')->where('product_id', $id)->whereNotNull('stock')->pluck('size_id')->all();
-        $historicalSizes = DB::table('order_products')->where('product_id', $id)->whereNotNull('size_id')->pluck('size_id')->all();
-        $purchasedSizes = DB::table('purchases')->where('product_id', $id)->where('stock_source', 'size')->whereNotNull('size_id')->pluck('size_id')->all();
-        $product->sizes()->sync(array_values(array_unique(array_merge($requestedSizes, $protectedSizes, $historicalSizes, $purchasedSizes))));
-
-        $requestedColors = (array) $request->input('productColor', []);
-        $protectedColors = DB::table('product_variants')->where('product_id', $id)->where(function ($query) {
-            $query->whereNotNull('stock')
-                ->orWhereIn('id', DB::table('purchases')->select('variant_id')->whereNotNull('variant_id'))
-                ->orWhereIn('id', DB::table('order_products')->select('variant_id')->whereNotNull('variant_id'));
-        })->pluck('color_id')->all();
-        $product->colors()->sync(array_values(array_unique(array_merge($requestedColors, $protectedColors))));
-        $product->media()->sync($request->gallery);
-        ProductVariant::syncForProduct($product);
         if ($result) {
             $response['status'] = 'success';
-            $response['message'] = 'Successfully Add Product';
-
+            $response['message'] = 'Successfully Update Product';
         } else {
             $response['status'] = 'failed';
-            $response['message'] = 'Unsuccessful to Add Product';
+            $response['message'] = 'Unsuccessful to Update Product';
         }
         return response()->json($response, 201);
     }

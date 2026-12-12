@@ -81,7 +81,7 @@ class WebsiteController extends Controller
             abort(404);
         }
 
-        if (session_status() !== PHP_SESSION_ACTIVE) {
+        if (session_status() !== PHP_SESSION_ACTIVE && !headers_sent()) {
             session_start();
         }
 
@@ -106,7 +106,7 @@ class WebsiteController extends Controller
         // product selector in the order section.
         $campaignProduct = $campaignProducts->values()->first();
         $selectedOption = $campaignProduct->options->first();
-        $selectedColor = $campaignProduct->colors->first();
+        $selectedColor = $campaignProduct->colors->where('status', 'Active')->first();
         $selectedSize = $campaignProduct->activeSizes->first();
         $price = $campaignProduct->price();
         $optionName = null;

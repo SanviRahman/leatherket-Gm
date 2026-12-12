@@ -43,7 +43,7 @@
                             $selectedOptionName = $item->options->optionName ?? null;
                             $selectedColorId = $item->options->colorId ?? $item->model->colorIdForName($item->options->colorName ?? null);
                             $selectedColorName = $item->options->colorName ?? null;
-                            $activeColors = $item->model->colors->where('status', 'Active')->sortBy('colorName')->values();
+                            $activeColors = $item->model->colors->where('status', 'Active')->values();
                             $selectedSizeName = $item->options->sizeName ?? null;
                             $selectedSizeId = (int) ($item->options->sizeId ?? 0);
                             if (!$selectedSizeId && $selectedSizeName) {

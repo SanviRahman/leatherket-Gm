@@ -174,7 +174,7 @@ class PurchaseInventoryService
             return false;
         }
         if ($source === 'variant') {
-            $variant = ProductVariant::where('product_id', $productId)->whereKey($itemId)->lockForUpdate()->first();
+            $variant = ProductVariant::withTrashed()->where('product_id', $productId)->whereKey($itemId)->lockForUpdate()->first();
             return $variant && $variant->stock !== null && (int) $variant->stock >= abs($delta);
         }
         if ($source === 'size') {
@@ -207,7 +207,8 @@ class PurchaseInventoryService
         }
 
         if ($source === 'variant') {
-            $variant = ProductVariant::where('product_id', $productId)->whereKey($itemId)->lockForUpdate()->first();
+            $variantQuery = $delta < 0 ? ProductVariant::withTrashed() : ProductVariant::query();
+            $variant = $variantQuery->where('product_id', $productId)->whereKey($itemId)->lockForUpdate()->first();
             if (!$variant || ($delta < 0 && $variant->stock === null)) {
                 return false;
             }

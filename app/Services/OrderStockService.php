@@ -7,6 +7,7 @@ use App\OrderProducts;
 use App\ProductVariant;
 use App\Stock;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
 
 class OrderStockService
@@ -70,14 +71,19 @@ class OrderStockService
             return;
         }
 
-        $requirements = $this->requirements($lockedOrder, true);
+        $requirements = $this->requirements($lockedOrder, true, true);
         $stocks = $this->lockedStocks($requirements['buckets']);
 
         foreach ($requirements['buckets'] as $bucket) {
             if ($bucket['type'] === 'variant') {
                 $variant = $requirements['variants']->get($bucket['variant_id']);
                 if (!$variant || $variant->stock === null) {
-                    throw new RuntimeException('Missing variant inventory for variant ID ' . $bucket['variant_id'] . '.');
+                    Log::warning('Skipped releasing missing or cleared variant inventory.', [
+                        'order_id' => $lockedOrder->id,
+                        'variant_id' => $bucket['variant_id'],
+                        'quantity' => $bucket['quantity'],
+                    ]);
+                    continue;
                 }
                 DB::table('product_variants')->where('id', $variant->id)->increment('stock', $bucket['quantity']);
                 continue;
@@ -86,7 +92,13 @@ class OrderStockService
             if ($bucket['type'] === 'size') {
                 $pivot = $requirements['pivots'][$bucket['product_id'] . ':' . $bucket['size_id']] ?? null;
                 if (!$pivot || $pivot->stock === null) {
-                    throw new RuntimeException('Missing size inventory for product ID ' . $bucket['product_id'] . ', size ID ' . $bucket['size_id'] . '.');
+                    Log::warning('Skipped releasing missing or cleared size inventory.', [
+                        'order_id' => $lockedOrder->id,
+                        'product_id' => $bucket['product_id'],
+                        'size_id' => $bucket['size_id'],
+                        'quantity' => $bucket['quantity'],
+                    ]);
+                    continue;
                 }
                 DB::table('product_size')->where('product_id', $bucket['product_id'])
                     ->where('size_id', $bucket['size_id'])->increment('stock', $bucket['quantity']);
@@ -201,7 +213,7 @@ class OrderStockService
         }
     }
 
-    private function requirements(Order $order, bool $lock): array
+    private function requirements(Order $order, bool $lock, bool $includeTrashedVariants = false): array
     {
         $items = OrderProducts::where('order_id', $order->id)
             ->orderBy('product_id')->orderBy('size_id')->orderBy('id')->get();
@@ -243,7 +255,10 @@ class OrderStockService
             });
         }
 
-        $variantQuery = ProductVariant::with(['color', 'size'])->whereIn('id', array_values(array_unique($variantIds)))->orderBy('id');
+        $variantQuery = ($includeTrashedVariants ? ProductVariant::withTrashed() : ProductVariant::query())
+            ->with(['color', 'size'])
+            ->whereIn('id', array_values(array_unique($variantIds)))
+            ->orderBy('id');
         if ($lock && $variantIds) {
             $variantQuery->lockForUpdate();
         }
@@ -256,6 +271,14 @@ class OrderStockService
             $sizeId = $resolvedSizes[$item->id] ?? null;
             $variant = $item->variant_id ? $variants->get((int) $item->variant_id) : null;
             if ($item->variant_id && (!$variant || (int) $variant->product_id !== $productId)) {
+                if ($includeTrashedVariants) {
+                    Log::warning('Skipped missing variant during stock release.', [
+                        'order_id' => $order->id,
+                        'order_product_id' => $item->id,
+                        'variant_id' => $item->variant_id,
+                    ]);
+                    continue;
+                }
                 throw new RuntimeException('A selected product variant is no longer available.');
             }
             if ($variant && !$sizeId && $variant->size_id) {
@@ -264,7 +287,7 @@ class OrderStockService
 
             $usesSizeStock = !$variant && (bool) $item->size_stock_deducted;
             $pivot = $sizeId ? $pivotRows->get($productId . ':' . $sizeId) : null;
-            if ($usesSizeStock && (!$pivot || $pivot->stock === null)) {
+            if (!$includeTrashedVariants && $usesSizeStock && (!$pivot || $pivot->stock === null)) {
                 throw new RuntimeException('Missing size inventory for product ID ' . $productId . ', size ID ' . $sizeId . '.');
             }
 
